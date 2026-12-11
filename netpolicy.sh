@@ -5,7 +5,8 @@
 #  Blocks web browsing (HTTP port 80 and HTTPS port 443) for normal users
 #  during an exam. Every website a student opens, http or https, shows a
 #  pixel-art "Do not try to cheat" page with an alarm sound that gets louder
-#  with each attempt, and the browsers open that page as their start page.
+#  with each attempt. The browser itself opens normally: the trap goes off at
+#  the first search or website, and the page shows what they searched for.
 #
 #  For https sites each machine creates its own small root certificate
 #  (only valid on that machine, key root-only) that the browsers trust, so the
@@ -73,8 +74,7 @@ TLS_PORT=$((PORT + 1))
 ALLOW_USERS=${ALLOW_USERS:-"root _apt"}   # accounts that keep internet access
 ALLOW_HOSTS=${ALLOW_HOSTS:-""}            # sites students may still reach
 STRICT=${STRICT:-0}                       # 1 = block all other outgoing ports too
-PAGE_URL="http://127.0.0.1:$PORT/"
-MARKER="127.0.0.1:$PORT"                  # how our browser policy files are recognised
+MARKER="$NAME-ca.crt"                     # how our browser policy files are recognised
 
 die()  { echo "Error: $*" >&2; exit 1; }
 ipt()  { iptables -w "$@"; }
@@ -323,12 +323,12 @@ browsers_on() {
     cat > "$FF_POLICY" <<EOF
 {
   "policies": {
-    "Homepage": { "URL": "$PAGE_URL", "Locked": true, "StartPage": "homepage-locked" },
     "OverrideFirstRunPage": "",
     "OverridePostUpdatePage": "",
     "HttpsOnlyMode": "disallowed",
     "DNSOverHTTPS": { "Enabled": false, "Locked": true },
     "CaptivePortal": false,
+    "DisableTelemetry": true,
     "Permissions": { "Autoplay": { "Default": "allow-audio-video", "Locked": true } },
     "Certificates": { "Install": ["$FF_CA"], "ImportEnterpriseRoots": true }
   }
@@ -339,11 +339,7 @@ EOF
         mkdir -p "$d"
         cat > "$d/$NAME.json" <<EOF
 {
-  "HomepageLocation": "$PAGE_URL",
-  "HomepageIsNewTabPage": false,
-  "ShowHomeButton": true,
-  "RestoreOnStartup": 4,
-  "RestoreOnStartupURLs": ["$PAGE_URL"],
+  "PromotionalTabsEnabled": false,
   "HttpsOnlyMode": "disallowed",
   "HttpsUpgradesEnabled": false,
   "DnsOverHttpsMode": "off",
@@ -380,13 +376,25 @@ HTTPS: for each site name a certificate is made on the fly, signed by this
 machine's own exam-lock root certificate (which the browsers trust while the
 lock is on).
 """
-import html, http.server, ipaddress, pathlib, re, secrets, socketserver, ssl, subprocess, sys, threading
+import html, http.server, ipaddress, pathlib, re, secrets, socketserver, ssl, subprocess, sys, threading, urllib.parse
 
 HERE = pathlib.Path(__file__).resolve().parent
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8088
 TLS_PORT = int(sys.argv[2]) if len(sys.argv) > 2 else PORT + 1
 PAGE = (HERE / "index.html").read_text(encoding="utf-8")
 QUIET = ("detectportal.firefox.com", "connectivity-check", "connectivitycheck", "nmcheck.gnome.org")
+# pages browsers open by themselves on first start: shown, but no alarm
+QUIET_PAGES = ("www.mozilla.org/privacy/firefox", "www.mozilla.org/firefox/", "www.google.com/chrome/")
+SEARCH_KEYS = ("q", "p", "query", "text", "search", "wd")
+
+def search_term(path):
+    """The search words, if the address is a search (Google, Bing, DuckDuckGo, ...)."""
+    query = urllib.parse.urlsplit(path).query
+    params = urllib.parse.parse_qs(query)
+    for key in SEARCH_KEYS:
+        if params.get(key) and params[key][0].strip():
+            return params[key][0].strip()[:120]
+    return ""
 CERTS = HERE / "certs"
 CERTS.mkdir(exist_ok=True)
 NAME_OK = re.compile(r"^[a-z0-9_.-]{1,253}$")
@@ -450,7 +458,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_response(204); self.end_headers(); return
         host = self.headers.get("Host", "")
         own = host.startswith(("127.0.0.1", "localhost"))
-        quiet = any(q in host for q in QUIET)
+        quiet = any(q in host for q in QUIET) or (host + self.path).startswith(QUIET_PAGES)
         page_view = with_body and "text/html" in self.headers.get("Accept", "")
         n = 0
         if page_view and not own and not quiet:
@@ -459,7 +467,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 n = attempts
         url = self.server.scheme + "://" + host + self.path
         tried = "" if own else html.escape(url[:200])
-        data = PAGE.replace("{{TRIED}}", tried).replace("{{COUNT}}", str(n)).encode("utf-8")
+        searched = "" if own else html.escape(search_term(self.path))
+        data = (PAGE.replace("{{TRIED}}", tried).replace("{{SEARCH}}", searched)
+                    .replace("{{COUNT}}", str(n)).encode("utf-8"))
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
@@ -468,7 +478,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if with_body:
             self.wfile.write(data)
         if n:
-            print(f"blocked #{n}: {url}"[:250], flush=True)
+            what = f"searched \"{search_term(self.path)}\" on {host}" if search_term(self.path) else url
+            print(f"blocked #{n}: {what}"[:250], flush=True)
 
     def do_GET(self):  self._reply()
     def do_POST(self): self._reply()
@@ -555,6 +566,8 @@ write_page() {
   .langs { margin-top:.8em; font-size:clamp(.9rem, 2vw, 1.15rem); color:#c9c3e6; line-height:1.6; }
   .tried { margin-top:1.1em; font-size:clamp(.8rem, 1.8vw, 1rem); color:#ffb3c1; }
   .tried code { background:#000; color:var(--cyan); padding:.15em .5em; word-break:break-all; }
+  .searched { margin-top:1.1em; font-size:clamp(1rem, 2.4vw, 1.4rem); color:#fff; font-weight:bold; }
+  .searched code { background:var(--red); color:#fff; padding:.1em .5em; word-break:break-word; box-shadow:4px 4px 0 #000; }
   .altf4 { display:none; margin-top:1em; font-size:clamp(.75rem, 1.5vw, .9rem); color:#c9c3e6; }
   .foot {
     margin-top:1.6em; font-size:clamp(.75rem, 1.6vw, .95rem); letter-spacing:.08em;
@@ -575,6 +588,7 @@ write_page() {
   <p class="big"><span id="msg">Do not try to cheat.</span><span class="cursor">&nbsp;</span></p>
   <p class="logged" id="logged">Every attempt is logged.</p>
   <p class="langs">Kein Internet während der Prüfung.<br>Pas d'internet pendant l'épreuve.</p>
+  <p class="searched" id="searched">You searched for: <code>{{SEARCH}}</code></p>
   <p class="tried" id="tried">You tried to open: <code>{{TRIED}}</code></p>
   <p class="foot" id="foot">EXAM MODE ACTIVE &middot; GOOD LUCK</p>
   <p class="altf4" id="altf4">Press Alt+F4 to close this page and get back to your exam.</p>
@@ -593,6 +607,13 @@ write_page() {
   const code = document.querySelector("#tried code");
   if (code.textContent.includes("{{") && q.get("tried")) code.textContent = q.get("tried").slice(0, 200);
   if (q.get("alt") === "1") document.getElementById("altf4").style.display = "block";
+  const searchCode = document.querySelector("#searched code");
+  if (searchCode.textContent.includes("{{") && q.get("search")) searchCode.textContent = q.get("search").slice(0, 120);
+  if (!searchCode.textContent.trim() || searchCode.textContent.includes("{{")) {
+    document.getElementById("searched").style.display = "none";
+  } else {
+    document.getElementById("tried").style.display = "none";   // the search says enough
+  }
   if (!code.textContent.trim() || code.textContent.includes("{{")) {
     document.getElementById("tried").style.display = "none";
   }

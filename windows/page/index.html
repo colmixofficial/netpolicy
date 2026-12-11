@@ -46,6 +46,8 @@
   .langs { margin-top:.8em; font-size:clamp(.9rem, 2vw, 1.15rem); color:#c9c3e6; line-height:1.6; }
   .tried { margin-top:1.1em; font-size:clamp(.8rem, 1.8vw, 1rem); color:#ffb3c1; }
   .tried code { background:#000; color:var(--cyan); padding:.15em .5em; word-break:break-all; }
+  .searched { margin-top:1.1em; font-size:clamp(1rem, 2.4vw, 1.4rem); color:#fff; font-weight:bold; }
+  .searched code { background:var(--red); color:#fff; padding:.1em .5em; word-break:break-word; box-shadow:4px 4px 0 #000; }
   .altf4 { display:none; margin-top:1em; font-size:clamp(.75rem, 1.5vw, .9rem); color:#c9c3e6; }
   .foot {
     margin-top:1.6em; font-size:clamp(.75rem, 1.6vw, .95rem); letter-spacing:.08em;
@@ -66,6 +68,7 @@
   <p class="big"><span id="msg">Do not try to cheat.</span><span class="cursor">&nbsp;</span></p>
   <p class="logged" id="logged">Every attempt is logged.</p>
   <p class="langs">Kein Internet während der Prüfung.<br>Pas d'internet pendant l'épreuve.</p>
+  <p class="searched" id="searched">You searched for: <code>{{SEARCH}}</code></p>
   <p class="tried" id="tried">You tried to open: <code>{{TRIED}}</code></p>
   <p class="foot" id="foot">EXAM MODE ACTIVE &middot; GOOD LUCK</p>
   <p class="altf4" id="altf4">Press Alt+F4 to close this page and get back to your exam.</p>
@@ -84,6 +87,13 @@
   const code = document.querySelector("#tried code");
   if (code.textContent.includes("{{") && q.get("tried")) code.textContent = q.get("tried").slice(0, 200);
   if (q.get("alt") === "1") document.getElementById("altf4").style.display = "block";
+  const searchCode = document.querySelector("#searched code");
+  if (searchCode.textContent.includes("{{") && q.get("search")) searchCode.textContent = q.get("search").slice(0, 120);
+  if (!searchCode.textContent.trim() || searchCode.textContent.includes("{{")) {
+    document.getElementById("searched").style.display = "none";
+  } else {
+    document.getElementById("tried").style.display = "none";   // the search says enough
+  }
   if (!code.textContent.trim() || code.textContent.includes("{{")) {
     document.getElementById("tried").style.display = "none";
   }

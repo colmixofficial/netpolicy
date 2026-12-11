@@ -2,8 +2,9 @@
 
 Exam lock for Ubuntu and Linux Mint computer rooms.
 
-While it is on, students cannot browse the web. Every attempt shows a pixel-art
-"Do not try to cheat" page with an 8-bit alarm that gets harder with each try.
+While it is on, students can open the browser as usual, but the first search or
+website sets off the trap: a pixel-art "Do not try to cheat" page with an 8-bit
+alarm that gets harder with each try, showing what they searched for.
 `sudo apt update` and `sudo apt install` keep working.
 
 ## Install and turn on
@@ -47,7 +48,7 @@ sudo ALLOW_HOSTS="academy.lam.lu" netpolicy on   # keep some sites reachable
 | Command | `/usr/local/sbin/netpolicy` |
 | Lock + warning page server | `netpolicy.service` (`systemctl stop` is refused) |
 | Repair check every 15 s | `netpolicy-guard.timer` |
-| Browser start page | Firefox and Chrome/Chromium policies |
+| Browser settings (certificate, sound allowed) | Firefox and Chrome/Chromium policies |
 
 - HTTP and HTTPS (ports 80 and 443) from student accounts are redirected to the
   local warning page. QUIC is refused, so browsers fall back to normal HTTPS.
