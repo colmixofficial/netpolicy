@@ -9,10 +9,12 @@ While it is on, students cannot browse the web. Every attempt shows a pixel-art
 ## Install and turn on
 
 ```bash
-wget -qO- https://raw.githubusercontent.com/colmixofficial/netpolicy/main/install.sh | sudo bash
+sudo bash -c "$(wget -qO- https://raw.githubusercontent.com/colmixofficial/netpolicy/main/install.sh)"
 ```
 
 The first run asks you to choose an unlock password.
+Do not use `wget ... | sudo bash`: newer sudo versions do not pass the keyboard
+through to a piped script, so the password prompt hangs.
 
 Or with git:
 

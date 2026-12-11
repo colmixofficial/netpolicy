@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 # One-line install / control from GitHub:
 #
-#   wget -qO- https://raw.githubusercontent.com/colmixofficial/netpolicy/main/install.sh | sudo bash
-#   wget -qO- https://raw.githubusercontent.com/colmixofficial/netpolicy/main/install.sh | sudo STRICT=1 bash
-#   wget -qO- https://raw.githubusercontent.com/colmixofficial/netpolicy/main/install.sh | sudo bash -s off
+#   sudo bash -c "$(wget -qO- https://raw.githubusercontent.com/colmixofficial/netpolicy/main/install.sh)"
+#   sudo STRICT=1 bash -c "$(wget -qO- https://raw.githubusercontent.com/colmixofficial/netpolicy/main/install.sh)"
+#   sudo bash -c "$(wget -qO- https://raw.githubusercontent.com/colmixofficial/netpolicy/main/install.sh)" _ off
+#
+# Do not pipe it into sudo (wget ... | sudo bash): newer sudo versions then do not
+# pass the keyboard through, and the password prompt hangs.
 #
 # Downloads netpolicy.sh to a temporary file and runs it (default: "on").
 set -euo pipefail
