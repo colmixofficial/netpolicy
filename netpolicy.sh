@@ -70,7 +70,7 @@ AGENT_PY=$HIDDEN/agent.py
 AGENT_JSON=$HIDDEN/agent.json
 AGENT_OFFSETS=$HIDDEN/agent-offsets.json
 EVENTS=$HIDDEN/events.tsv                 # events of this script (epoch<TAB>kind<TAB>text)
-VERSION=2.0
+VERSION=2.1
 CHROME_DIRS="/etc/opt/chrome/policies/managed /etc/chromium/policies/managed /etc/chromium-browser/policies/managed"
 
 # Settings saved by "on", read again when the lock restarts (for example after a reboot)
@@ -1116,7 +1116,7 @@ def apply(cfg, want):
     active = is_active()
     env = dict(os.environ, NETPOLICY_AGENT_TOKEN=cfg["token"], STRICT=strict, ALLOW_HOSTS=hosts)
     if want.get("lock"):
-        if not ALLOW_OK.match(hosts):
+        if not ALLOW_OK.fullmatch(hosts):
             print("panel sent invalid allow_hosts, ignored", flush=True)
             return
         if not active or local_config() != (strict, hosts):
@@ -1133,16 +1133,223 @@ def apply(cfg, want):
         time.sleep(10)
 
 
+# ---- exam setups: fixed step types, run as root, checked again here (same rules as the panel) ----
+import grp, posixpath, pwd, shutil, stat as stmod
+ROOTS = ("/home", "/srv", "/opt", "/mnt", "/media", "/tmp", "/exam", "/data")
+PATH_RE = re.compile(r"^/[A-Za-z0-9 _.@+/-]{1,300}$")
+NAME_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
+MODE_RE = re.compile(r"^[0-7]{3,4}$")
+PRIVILEGED = {"root", "sudo", "adm", "admin", "wheel", "shadow", "disk", "docker", "lxd", "staff", "video0"}
+CMD_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"}
+RESULTS = HIDDEN / "agent-results.json"
+
+
+class StepError(Exception):
+    pass
+
+
+def s_path(v, deleting=False):
+    if not isinstance(v, str) or not PATH_RE.fullmatch(v) or posixpath.normpath(v) != v:
+        raise StepError("invalid path")
+    root = next((r for r in ROOTS if v.startswith(r + "/")), None)
+    if not root or (deleting and root == "/home" and v.count("/") < 3):
+        raise StepError("path not allowed: " + v)
+    return v
+
+
+def s_name(v):
+    if not isinstance(v, str) or not NAME_RE.fullmatch(v):
+        raise StepError("invalid name")
+    return v
+
+
+def sh(*cmd, stdin=None):
+    r = subprocess.run(cmd, env=CMD_ENV, input=stdin, capture_output=True, text=True, timeout=60)
+    if r.returncode:
+        raise StepError("%s failed: %s" % (cmd[0], (r.stderr or r.stdout).strip()[:200]))
+
+
+def user_info(name):
+    try:
+        return pwd.getpwnam(name)
+    except KeyError:
+        return None
+
+
+def group_info(name):
+    try:
+        return grp.getgrnam(name)
+    except KeyError:
+        return None
+
+
+def ids(owner, group):
+    u, g = user_info(owner), group_info(group)
+    if not u or not g:
+        raise StepError("unknown owner or group (create them in an earlier step)")
+    return u.pw_uid, g.gr_gid
+
+
+def make_dirs(path, uid, gid, mode):
+    """mkdir -p without ever following a symlink (a student could plant one)."""
+    cur = ""
+    for part in path.strip("/").split("/"):
+        cur += "/" + part
+        try:
+            st = os.lstat(cur)
+        except FileNotFoundError:
+            os.mkdir(cur, 0o700)
+            os.chown(cur, uid, gid)
+            os.chmod(cur, int(mode, 8))
+            continue
+        if not stmod.S_ISDIR(st.st_mode):
+            raise StepError("not a folder (or a symlink): " + cur)
+
+
+def remove(path):
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return
+    if stmod.S_ISDIR(st.st_mode):
+        shutil.rmtree(path)       # does not follow symlinks inside
+    else:
+        os.unlink(path)
+
+
+def run_step(st, undo=False):
+    t = st.get("type")
+    if t in ("dir", "file"):
+        path = s_path(st.get("path"))
+        owner = s_name(st.get("owner") or "root")
+        group = s_name(st.get("group") or owner)
+        mode = st.get("mode") or ("755" if t == "dir" else "644")
+        if not isinstance(mode, str) or not MODE_RE.fullmatch(mode):
+            raise StepError("invalid mode")
+        if undo:
+            remove(s_path(path, deleting=True))
+            return "removed " + path
+        uid, gid = ids(owner, group)
+        if t == "dir":
+            make_dirs(path, uid, gid, mode)
+            os.chown(path, uid, gid, follow_symlinks=False)
+            os.chmod(path, int(mode, 8))
+            return "folder " + path
+        content = st.get("content", "")
+        if not isinstance(content, str) or len(content) > 65536 or "\0" in content:
+            raise StepError("invalid content")
+        parent = posixpath.dirname(path)
+        make_dirs(parent, uid, gid, "755")
+        if os.path.isdir(path) and not os.path.islink(path):
+            raise StepError("a folder exists at " + path)
+        tmp = "%s/.examlock-%d.tmp" % (parent, os.getpid())
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(content)
+                os.fchown(fh.fileno(), uid, gid)
+                os.fchmod(fh.fileno(), int(mode, 8))
+            os.replace(tmp, path)     # replaces a symlink itself, never writes through it
+        finally:
+            if os.path.lexists(tmp):
+                os.unlink(tmp)
+        return "file " + path
+    if t == "delete":
+        if undo:
+            return "skipped (delete steps are not undone)"
+        remove(s_path(st.get("path"), deleting=True))
+        return "deleted " + st["path"]
+    if undo and t in ("group_del", "user_del"):
+        return "skipped (delete steps are not undone)"
+    if t in ("group", "group_del"):
+        name = s_name(st.get("name"))
+        if name in PRIVILEGED:
+            raise StepError("privileged group")
+        g = group_info(name)
+        if (t == "group") != undo:
+            if g and g.gr_gid < 1000:
+                raise StepError("system group")
+            if not g:
+                sh("groupadd", name)
+            return "group " + name
+        if g:
+            if not 1000 <= g.gr_gid < 60000:
+                raise StepError("system group")
+            sh("groupdel", name)
+        return "group %s removed" % name
+    if t in ("user", "user_del"):
+        name = s_name(st.get("name"))
+        u = user_info(name)
+        if (t == "user") != undo:
+            if u and u.pw_uid < 1000:
+                raise StepError("system user")
+            groups = st.get("groups") or []
+            if not isinstance(groups, list) or len(groups) > 20:
+                raise StepError("invalid groups")
+            groups = [s_name(g) for g in groups]
+            if set(groups) & PRIVILEGED:
+                raise StepError("privileged group")
+            for g in groups:
+                if not group_info(g):
+                    raise StepError("unknown group " + g)
+            pw = st.get("password") or ""
+            if not isinstance(pw, str) or len(pw) > 128 or any(c in pw for c in "\n\r\0"):
+                raise StepError("invalid password")
+            if not u:
+                sh("useradd", "-m", "-s", "/bin/bash", *(["-G", ",".join(groups)] if groups else []), name)
+            elif groups:
+                sh("usermod", "-aG", ",".join(groups), name)
+            if pw:
+                sh("chpasswd", stdin="%s:%s\n" % (name, pw))
+            return "user " + name
+        if u:
+            if not 1000 <= u.pw_uid < 60000:
+                raise StepError("system user")
+            sh("userdel", *(["-r"] if st.get("remove_home", True) or undo else []), name)
+        return "user %s removed" % name
+    raise StepError("unknown step type")
+
+
+def run_job(job):
+    steps = job.get("steps") or []
+    if job.get("mode") == "reset":
+        steps = steps[::-1]
+    log, ok = [], True
+    for i, st in enumerate(steps if isinstance(steps, list) else [], 1):
+        try:
+            log.append("%d ok: %s" % (i, run_step(st if isinstance(st, dict) else {}, undo=job.get("mode") == "reset")))
+        except (StepError, OSError, subprocess.SubprocessError) as e:
+            log.append("%d FAILED: %s" % (i, e))
+            ok = False
+            break
+    return {"job": job["id"], "ok": ok, "log": "\n".join(log)[:3900]}
+
+
+def load_results():
+    try:
+        return json.loads(RESULTS.read_text())
+    except (OSError, ValueError):
+        return []
+
+
 def step(cfg):
     """One round: send, then apply. Returns the seconds to wait."""
     try:
         offsets = load_offsets()
         events, new = read_new(offsets)
+        pending = load_results()   # results the panel has not confirmed yet
         r = call(cfg, "/api/agent/poll", {"state": "on" if is_active() else "off", "users": users(),
-                                          "version": VERSION, "events": events})
+                                          "version": VERSION, "events": events, "results": pending})
         if new != offsets:   # only after the panel got them
             OFFSETS.write_text(json.dumps(new))
+        if pending:
+            RESULTS.unlink(missing_ok=True)
         apply(cfg, r)
+        jobs = [j for j in (r.get("jobs") or []) if isinstance(j, dict) and isinstance(j.get("id"), int)]
+        if jobs:   # run after the lock is right, keep the results until the next poll delivers them
+            done = [run_job(j) for j in jobs]
+            RESULTS.write_text(json.dumps(done))
+            return 1
         return max(2, min(int(r.get("poll", 5)), 60))
     except Exception as e:   # panel unreachable or answered nonsense: keep the lock as it is
         print("poll failed: %s" % e, flush=True)

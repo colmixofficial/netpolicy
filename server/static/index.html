@@ -24,7 +24,7 @@
   [hidden] { display:none !important; }
   .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
   .mono, code, pre { font-family:var(--mono); }
-  button, input, select { font:inherit; color:inherit; }
+  button, input, select, textarea { font:inherit; color:inherit; }
   :focus-visible { outline:3px solid var(--cyan); outline-offset:2px; }
   canvas.bot { image-rendering:pixelated; image-rendering:crisp-edges; display:block; }
 
@@ -221,7 +221,109 @@
   .d-move .field { flex:1 1 180px; }
   .d-foot { display:flex; justify-content:space-between; gap:.5rem; flex-wrap:wrap; border-top:1px solid var(--line); padding-top:.8rem; }
 
+  /* exam setups */
+  #setups { max-width:1500px; margin:1rem auto 0; padding:0 1rem; scroll-margin-top:100px; }
+  .su-in { background:var(--panel); border:2px solid var(--yellow); border-radius:var(--r); overflow:hidden; box-shadow:6px 6px 0 #0008; }
+  .su-in::before { content:""; display:block; height:8px; background:var(--hazard); }
+  .su-head { display:flex; flex-wrap:wrap; align-items:flex-start; gap:.6rem 1rem; padding:.8rem 1rem; border-bottom:2px solid var(--line); }
+  .su-head > div { flex:1 1 300px; }
+  .su-head h2 { margin:0; font-size:1.25rem; letter-spacing:.03em; }
+  .su-head h2 span { color:var(--yellow); }
+  .su-sub { margin:.2rem 0 0; color:var(--muted); font-size:.9rem; max-width:70ch; }
+  .su-grid { display:grid; grid-template-columns:270px minmax(0,1fr); }
+  .su-side { padding:1rem; display:grid; gap:.65rem; align-content:start; background:#1e0d42; border-right:2px solid var(--line); }
+  .su-grid h3, .su-jobs h3 { margin:0; font-size:.78rem; letter-spacing:.1em; text-transform:uppercase; color:var(--muted); }
+  .su-none { margin:0; color:var(--muted); font-size:.85rem; }
+  #suList { list-style:none; margin:0; padding:0; display:grid; gap:.35rem; }
+  .su-item { width:100%; display:grid; gap:.1rem; text-align:left; padding:.45rem .65rem; border-radius:8px; border:2px solid var(--line); background:var(--panel2); cursor:pointer; }
+  .su-item:hover { border-color:var(--muted); }
+  .su-item[aria-current="true"] { border-color:var(--yellow); box-shadow:inset 5px 0 0 var(--yellow); padding-left:.9rem; }
+  .su-item b { overflow-wrap:anywhere; }
+  .su-item small { color:var(--muted); font-variant-numeric:tabular-nums; }
+  .su-presets { display:flex; flex-wrap:wrap; gap:.35rem; }
+  .su-rules summary { cursor:pointer; font-weight:700; font-size:.9rem; }
+  .su-rules ul { margin:.4rem 0 0; padding-left:1.1rem; font-size:.82rem; color:var(--muted); display:grid; gap:.25rem; }
+  .su-rules code, .job-note code { color:var(--ink); }
+  .su-main { padding:1rem; display:grid; gap:1rem; min-width:0; align-content:start; }
+  .su-ed { display:grid; gap:.7rem; }
+  .su-namebar { display:flex; flex-wrap:wrap; gap:.5rem; align-items:flex-end; }
+  .su-namebar .field { flex:1 1 240px; max-width:420px; }
+  .su-state { align-self:center; color:var(--muted); font-size:.85rem; font-weight:600; }
+  .su-state.dirty { color:var(--yellow); }
+  .su-errline { margin:0; color:#ffb3c1; font-weight:600; }
+  .su-errline:empty { display:none; }
+
+  #suSteps { list-style:none; margin:0; padding:0; display:grid; gap:.6rem; }
+  .step { --k:var(--cyan); background:#1c0b40; border:2px solid var(--line2); border-left:6px solid var(--k); border-radius:8px; padding:.6rem .75rem .7rem; display:grid; gap:.5rem; }
+  .step.del { --k:#ff6b6b; }
+  .step.bad { border-color:var(--red); border-left-color:var(--red); background:#2a0b2e; }
+  .step.moved { animation:moved .6s ease-out; }
+  @keyframes moved { 0% { background:#ffd60a40; } 100% { background:#1c0b40; } }
+  .step-h { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; }
+  .step-n { width:28px; height:28px; flex:none; display:grid; place-items:center; border-radius:6px; background:var(--k); color:var(--dark); font-weight:800; font-variant-numeric:tabular-nums; }
+  .step-type { width:auto; min-width:13rem; flex:0 1 auto; font-weight:700; }
+  .step-tools { margin-left:auto; display:flex; gap:.3rem; }
+  .step-sum { margin:0; font-size:.88rem; color:var(--muted); overflow-wrap:anywhere; }
+  .step-sum::before { content:"\2192  "; color:var(--k); font-weight:800; }
+  .step-f { display:grid; gap:.5rem .7rem; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); }
+  .step-f .wide { grid-column:1/-1; }
+  .step-f .field { font-size:.85rem; }
+  .step-f .input { font-family:var(--mono); font-size:.88rem; }
+  textarea.input { min-height:6.5em; resize:vertical; line-height:1.45; }
+  .input[aria-invalid="true"] { border-color:var(--red); }
+  .f-hint { font-weight:400; font-size:.78rem; color:#ffb3c1; }
+  .step-err { margin:0; color:#ffb3c1; font-weight:600; font-size:.88rem; }
+  .su-add { display:flex; flex-wrap:wrap; gap:.4rem; align-items:center; padding:.6rem; border:2px dashed var(--line2); border-radius:8px; }
+  .su-add > span { color:var(--muted); font-size:.85rem; font-weight:600; margin-right:.2rem; }
+  .su-add .btn.del { border-color:#ff6b6b; color:#ffd0d0; }
+
+  .su-run { border-top:2px solid var(--line); padding-top:1rem; display:flex; flex-wrap:wrap; gap:.5rem; align-items:flex-end; }
+  .su-run h3 { flex-basis:100%; }
+  .su-run .field { flex:1 1 220px; max-width:360px; }
+  #suRunMsg { flex-basis:100%; margin:0; font-weight:600; }
+  #suRunMsg.ok { color:var(--green); }
+  #suRunMsg.bad { color:#ffb3c1; }
+
+  .su-jobs { border-top:2px solid var(--line); padding:1rem; display:grid; gap:.6rem; }
+  .su-jobs-h { display:flex; align-items:center; gap:.6rem; flex-wrap:wrap; }
+  .su-jobs-h h3 { display:flex; align-items:center; gap:.5rem; }
+  .su-jobs-h small { color:var(--muted); }
+  #suJobs { list-style:none; margin:0; padding:0; display:grid; gap:.6rem; }
+  .job { --k:var(--cyan); background:#1c0b40; border:2px solid var(--line); border-left:6px solid var(--k); border-radius:8px; padding:.6rem .75rem; display:grid; gap:.45rem; }
+  .job.reset { --k:#ff6b6b; }
+  .job-h { display:flex; flex-wrap:wrap; align-items:center; gap:.3rem .6rem; }
+  .job-h b { overflow-wrap:anywhere; }
+  .job-tag { font-size:.68rem; font-weight:800; letter-spacing:.08em; padding:.15rem .45rem; border-radius:5px; background:var(--k); color:var(--dark); }
+  .job-g { font-family:var(--mono); }
+  .job-h .tm { margin-left:auto; color:var(--muted); font-variant-numeric:tabular-nums; font-size:.85rem; }
+  .job-prog { margin:0; font-weight:700; font-variant-numeric:tabular-nums; }
+  .job-prog .f { color:#ff9a9a; }
+  .job-prog .fin { color:var(--muted); font-weight:600; }
+  .job-bar { display:flex; height:8px; border-radius:4px; overflow:hidden; background:#120630; }
+  .job-bar span { transition:width .4s ease-out; }
+  .job-bar .ok { background:var(--green); }
+  .job-bar .fail { background:var(--red); }
+  .chips { list-style:none; margin:0; padding:0; display:flex; flex-wrap:wrap; gap:.35rem; }
+  .chip { display:inline-flex; align-items:center; gap:.35rem; min-height:32px; padding:.15rem .65rem; border-radius:999px; border:2px solid; font-family:var(--mono); font-size:.82rem; font-weight:700; cursor:pointer; background:transparent; }
+  .chip.s-ok { border-color:var(--green); background:#0e3b2c; color:#b9f7df; }
+  .chip.s-failed { border-color:#ff4d4d; background:#4d0a16; color:#ffd0d0; }
+  .chip.s-pending { border-style:dashed; border-color:var(--yellow); color:var(--yellow); }
+  .chip.s-pending::before { content:""; width:7px; height:7px; border-radius:50%; background:currentColor; animation:blink 1.2s steps(2) infinite; }
+  @keyframes blink { 50% { opacity:.2; } }
+  .chip[aria-expanded="true"] { box-shadow:0 0 0 2px var(--ink); }
+  .job-log { display:grid; gap:.3rem; }
+  .job-log p { margin:0; font-size:.82rem; color:var(--muted); font-weight:600; }
+  .job-log pre { margin:0; max-height:280px; overflow:auto; padding:.6rem .7rem; background:var(--dark); border:1px solid var(--line); border-radius:8px; font-size:.8rem; line-height:1.5; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .job-note { margin:0; font-size:.84rem; color:var(--yellow); }
+  @media (max-width:820px) {
+    .su-grid { grid-template-columns:minmax(0,1fr); }
+    .su-side { border-right:0; border-bottom:2px solid var(--line); }
+  }
+
   @media (max-width:560px) {
+    #setups { padding:0 .7rem; }
+    .step-tools { margin-left:0; width:100%; }
+    .step-type { flex:1 1 auto; min-width:0; }
     body { font-size:14px; }
     .top { position:static; }
     .top-in { padding:.5rem .7rem; }
@@ -276,6 +378,7 @@
         <button class="btn yellow" id="allOn" type="button">All on</button>
         <button class="btn" id="allOff" type="button">All off</button>
         <span class="sep" aria-hidden="true"></span>
+        <button class="btn" id="openSetups" type="button" aria-expanded="false" aria-controls="setups">Setups</button>
         <button class="btn sound" id="sound" type="button" aria-pressed="false">Sound: off</button>
         <a class="btn" href="/api/events.csv" download="exam-lock-events.csv">Export CSV</a>
         <button class="btn" id="clearLog" type="button">Clear log</button>
@@ -283,6 +386,77 @@
       </nav>
     </div>
   </header>
+
+  <section id="setups" hidden aria-labelledby="suTitle">
+    <div class="su-in">
+      <div class="su-head">
+        <div>
+          <h2 id="suTitle" tabindex="-1">EXAM <span>SETUPS</span></h2>
+          <p class="su-sub">Prepare folders, files, users and groups on the students' Linux VMs, save it as a setup and apply it to a whole group in one click. Reset removes what the setup created.</p>
+        </div>
+        <button class="btn" id="suClose" type="button">Close</button>
+      </div>
+      <div class="su-grid">
+        <div class="su-side">
+          <h3 id="suListH">Saved setups</h3>
+          <ul id="suList" aria-labelledby="suListH"></ul>
+          <p class="su-none" id="suNone">None yet. Build one or start from a preset.</p>
+          <button class="btn small" id="suNew" type="button">+ New setup</button>
+          <h3>Presets</h3>
+          <p class="su-none">Fills the editor. Nothing is saved until you press Save.</p>
+          <div class="su-presets" id="suPresets"></div>
+          <details class="su-rules" open>
+            <summary>Rules</summary>
+            <ul>
+              <li>Steps run top to bottom. A VM stops at its first error.</li>
+              <li>Applying twice is safe.</li>
+              <li>Paths start with /home /srv /opt /mnt /media /tmp /exam or /data.</li>
+              <li>Names: lowercase letters, digits, _ and -.</li>
+              <li>Users cannot join sudo, adm, docker or other admin groups.</li>
+              <li>Only Linux machines take part. Offline VMs run it when they next connect.</li>
+              <li>A VM needs the updated agent: re-run <code>sudo netpolicy connect</code> on it.</li>
+            </ul>
+          </details>
+        </div>
+        <div class="su-main">
+          <form class="su-ed" id="suForm" aria-labelledby="suEdTitle">
+            <h3 id="suEdTitle">New setup</h3>
+            <div class="su-namebar">
+              <label class="field">Setup name
+                <input class="input" id="suName" maxlength="60" autocomplete="off" placeholder="e.g. Linux exam, part 2">
+              </label>
+              <button class="btn yellow" type="submit">Save</button>
+              <button class="btn danger" type="button" id="suDelete" hidden>Delete</button>
+              <span class="su-state" id="suState" aria-live="polite"></span>
+            </div>
+            <p class="su-errline" id="suErr" role="alert"></p>
+            <ol id="suSteps" aria-label="Steps, run from top to bottom"></ol>
+            <p class="su-none" id="suNoSteps">No steps yet. Add the first one below.</p>
+            <div class="su-add" id="suAdd" role="group" aria-label="Add a step"><span>Add step:</span></div>
+          </form>
+          <div class="su-run">
+            <h3>Run on a group</h3>
+            <label class="field">Group
+              <select class="input" id="suGroup"></select>
+            </label>
+            <button class="btn yellow" id="suApply" type="button">Apply to group</button>
+            <button class="btn danger" id="suReset" type="button">Reset…</button>
+            <p id="suRunMsg" role="status"></p>
+          </div>
+        </div>
+      </div>
+      <div class="su-jobs">
+        <div class="su-jobs-h">
+          <h3><span class="live" aria-hidden="true"></span>Recent runs</h3>
+          <small>updates every 2 s · click a machine for its log</small>
+        </div>
+        <p class="su-errline" id="suJobsErr" role="status"></p>
+        <ul id="suJobs" aria-label="Recent runs, newest first"></ul>
+        <p class="su-none" id="suNoJobs">No runs yet.</p>
+      </div>
+    </div>
+  </section>
+  <p class="sr" id="suLive" role="status"></p>
 
   <div class="wrap">
     <main>
@@ -391,6 +565,7 @@ function showLogin() {
   clearTimeout(timer); timer = 0;
   $("#app").hidden = true; $("#login").hidden = false; $("#lost").hidden = true;
   if ($("#mdlg").open) $("#mdlg").close();
+  $("#setups").hidden = true; clearTimeout(jobsT); $("#openSetups").setAttribute("aria-expanded", "false");
   $("#pw").value = ""; $("#pw").focus();
 }
 $("#loginForm").addEventListener("submit", async e => {
@@ -491,6 +666,7 @@ function renderGroups(groups) {
   det.classList.toggle("empty", empty); $("#emptyMsg").hidden = !empty;
   renderCmds();
   window.anyLocked = groups.some(g => g.lock);
+  if (!$("#setups").hidden) syncRunGroups();
   if (current) {
     const m = groups.flatMap(g => g.machines.map(x => ({ ...x, grp: g.name }))).find(x => x.id === current.id);
     if (m) { current = m; fillDialog(); }
@@ -728,6 +904,370 @@ $("#mRemove").addEventListener("click", async () => {
   if (!confirm("Remove " + m.hostname + " from the panel? It disappears from the panel and no longer gets lock changes.")) return;
   if (await act(() => api("DELETE", "/api/machines/" + m.id))) dlg.close();
 });
+
+/* ---------- exam setups ---------- */
+const suPanel = $("#setups");
+const PATH_RE = /^\/(home|srv|opt|mnt|media|tmp|exam|data)(\/|$)/, UNAME_RE = /^[a-z0-9_-]{1,32}$/, MODE_RE = /^[0-7]{3,4}$/;
+const CHECKS = {   // client hints only; the server validates for real
+  path: [v => PATH_RE.test(v), "Must start with /home /srv /opt /mnt /media /tmp /exam or /data."],
+  name: [v => UNAME_RE.test(v), "Lowercase letters, digits, _ and - only."],
+  names: [v => v.every(n => UNAME_RE.test(n)), "Each name: lowercase letters, digits, _ and - only."],
+  mode: [v => MODE_RE.test(v), "3 or 4 digits from 0 to 7, e.g. 755."],
+};
+const F = {
+  path: { label: "Path", ph: "/exam/files", check: "path", wide: true },
+  owner: { label: "Owner", ph: "root", check: "name", opt: true },
+  group: { label: "Group", ph: "root", check: "name", opt: true },
+  mode: { label: "Mode", ph: "755", check: "mode", opt: true },
+  content: { label: "Content", area: true, wide: true },
+  name: { label: "Name", ph: "students", check: "name" },
+  password: { label: "Password (optional, stored in this panel)", ph: "empty = no password", opt: true },
+  groups: { label: "Groups (comma-separated)", ph: "students, exam", check: "names", list: true, opt: true, wide: true },
+  remove_home: { label: "Also delete the home folder", box: true },
+};
+const TYPES = {
+  dir: { label: "Create folder", add: "+ Folder", fields: ["path", "owner", "group", "mode"], def: { mode: "755" } },
+  file: { label: "Write file", add: "+ File", fields: ["path", "content", "owner", "group", "mode"], def: { mode: "644" } },
+  group: { label: "Create group", add: "+ Group", fields: ["name"] },
+  user: { label: "Create user", add: "+ User", fields: ["name", "password", "groups"] },
+  delete: { label: "Delete file or folder", add: "Delete path", fields: ["path"], del: true },
+  group_del: { label: "Delete group", add: "Delete group", fields: ["name"], del: true },
+  user_del: { label: "Delete user", add: "Delete user", fields: ["name", "remove_home"], del: true, def: { remove_home: true } },
+};
+const PRESETS = [
+  { name: "Exam folder for students", steps: [
+    { type: "dir", path: "/exam/files", mode: "755" },
+    { type: "file", path: "/exam/files/README.txt", content: "Exam files for this session.\nSave your answers in your home folder.\n", mode: "644" },
+  ] },
+  { name: "Student users", steps: [
+    { type: "group", name: "students" },
+    ...["user01", "user02", "user03"].map(name => ({ type: "user", name, password: "", groups: ["students"] })),
+  ] },
+];
+const SU = { id: null, name: "", steps: [], dirty: false, list: [] };
+const splitList = v => v.split(",").map(x => x.trim()).filter(Boolean);
+const when = v => { const d = new Date(typeof v === "number" ? (v < 1e12 ? v * 1000 : v) : v); return isNaN(d) ? String(v) : d.toLocaleString([], { dateStyle: "short", timeStyle: "short" }); };
+let uidN = 0; const uid = () => "su" + (++uidN);
+
+function mkStep(type, from = {}, swap = false) {     // swap: type changed, keep path/name but not mode
+  const T = TYPES[type], s = { type };
+  for (const f of T.fields) {
+    let v = from[f];
+    if (v == null || (swap && f === "mode")) v = T.def && f in T.def ? T.def[f] : F[f].list ? [] : F[f].box ? false : "";
+    if (F[f].list && !Array.isArray(v)) v = splitList(String(v));
+    s[f] = v;
+  }
+  return s;
+}
+function clean(s) {
+  if (!TYPES[s.type]) return s;
+  const o = { type: s.type };
+  for (const f of TYPES[s.type].fields) {
+    let v = s[f];
+    if (typeof v === "string" && f !== "content") v = v.trim();
+    if (F[f].opt && (v === "" || (Array.isArray(v) && !v.length))) continue;
+    o[f] = v;
+  }
+  return o;
+}
+function summary(s) {
+  const q = v => (typeof v === "string" && v.trim()) || "…";
+  const own = s.owner != null && (s.owner.trim() || s.group.trim()) ? ", owner " + (s.owner.trim() || "root") + ":" + (s.group.trim() || "root") : "";
+  switch (s.type) {
+    case "dir": return "Create folder " + q(s.path) + own + ", mode " + (s.mode.trim() || "755");
+    case "file": {
+      const n = s.content ? s.content.replace(/\n$/, "").split("\n").length : 0;
+      return "Write " + (n ? n + (n === 1 ? " line" : " lines") + " to " : "an empty file ") + q(s.path) + own + ", mode " + (s.mode.trim() || "644");
+    }
+    case "delete": return "Delete " + q(s.path) + " (a folder goes with everything inside)";
+    case "group": return "Create group " + q(s.name);
+    case "group_del": return "Delete group " + q(s.name);
+    case "user": return "Create user " + q(s.name) + (s.password ? " with a password" : " without a password") + (s.groups.length ? ", in groups " + s.groups.join(", ") : "");
+    case "user_del": return "Delete user " + q(s.name) + (s.remove_home ? " and their home folder" : ", keep the home folder");
+    default: return "Unknown step type " + s.type;
+  }
+}
+
+function buildField(s, f, changed) {
+  const d = F[f];
+  if (d.box) {
+    const l = el("label", "strict wide"), cb = el("input"); cb.type = "checkbox"; cb.checked = !!s[f];
+    cb.addEventListener("change", () => { s[f] = cb.checked; changed(); });
+    l.append(cb, d.label); return l;
+  }
+  const l = el("label", "field" + (d.wide ? " wide" : ""));
+  const label = f === "name" ? (s.type.startsWith("user") ? "User name" : "Group name") : d.label;
+  const inp = el(d.area ? "textarea" : "input", "input");
+  if (!d.area) { inp.type = "text"; inp.autocomplete = "off"; }
+  inp.spellcheck = false;
+  inp.placeholder = (TYPES[s.type].def || {})[f] || d.ph || "";
+  inp.value = d.list ? s[f].join(", ") : s[f];
+  const hint = el("span", "f-hint"); hint.id = uid(); hint.hidden = true;
+  const check = () => {
+    const c = CHECKS[d.check], v = d.list ? s[f] : s[f].trim();
+    const bad = !!c && (d.list ? v.length > 0 : v !== "") && !c[0](v);
+    inp.setAttribute("aria-invalid", String(bad)); hint.hidden = !bad; hint.textContent = bad ? c[1] : "";
+    if (bad) inp.setAttribute("aria-describedby", hint.id); else inp.removeAttribute("aria-describedby");
+  };
+  inp.addEventListener("input", () => { s[f] = d.list ? splitList(inp.value) : inp.value; check(); changed(); });
+  check();
+  l.append(el("span", null, label), inp, hint); return l;
+}
+
+function buildStep(s, i) {
+  const T = TYPES[s.type], n = i + 1;
+  const li = el("li", "step" + (T && T.del ? " del" : ""));
+  const head = el("div", "step-h");
+  const num = el("span", "step-n", String(n)); num.setAttribute("aria-hidden", "true");
+  const sel = el("select", "input step-type"); sel.setAttribute("aria-label", "Step " + n + ": type");
+  for (const k in TYPES) { const o = el("option", null, TYPES[k].label); o.value = k; sel.append(o); }
+  if (!T) { const o = el("option", null, "Unknown: " + s.type); o.value = s.type; sel.prepend(o); }
+  sel.value = s.type;
+  const tools = el("div", "step-tools");
+  const tool = (txt, act, label, cls) => { const b = el("button", "btn small" + (cls || ""), txt); b.type = "button"; b.dataset.act = act; b.setAttribute("aria-label", label); tools.append(b); return b; };
+  tool("↑", "up", "Move step " + n + " up").disabled = i === 0;
+  tool("↓", "down", "Move step " + n + " down").disabled = i === SU.steps.length - 1;
+  tool("Remove", "rm", "Remove step " + n, " danger");
+  head.append(num, sel, tools);
+  const sum = el("p", "step-sum", summary(s));
+  const err = el("p", "step-err"); err.hidden = true;
+  const fl = el("div", "step-f");
+  for (const f of T ? T.fields : []) fl.append(buildField(s, f, () => {
+    sum.textContent = summary(s); li.classList.remove("bad"); err.hidden = true; markDirty();
+  }));
+  li.append(head, sum, fl, err);
+  return li;
+}
+function renderSteps(moved) {
+  const ol = $("#suSteps");
+  ol.replaceChildren(...SU.steps.map(buildStep));
+  $("#suNoSteps").hidden = SU.steps.length > 0;
+  if (moved != null && !still && ol.children[moved]) ol.children[moved].classList.add("moved");
+}
+const stepLi = i => $("#suSteps").children[i];
+const stepIdx = node => [...$("#suSteps").children].indexOf(node.closest("li.step"));
+
+$("#suSteps").addEventListener("click", e => {
+  const b = e.target.closest("[data-act]"); if (!b) return;
+  const i = stepIdx(b), act = b.dataset.act;
+  if (act === "rm") {
+    SU.steps.splice(i, 1); markDirty(); renderSteps();
+    $("#suLive").textContent = "Step " + (i + 1) + " removed.";
+    const li = stepLi(Math.min(i, SU.steps.length - 1));
+    (li ? li.querySelector("select") : $("#suAdd .btn")).focus();
+    return;
+  }
+  const j = i + (act === "up" ? -1 : 1);
+  if (j < 0 || j >= SU.steps.length) return;
+  [SU.steps[i], SU.steps[j]] = [SU.steps[j], SU.steps[i]]; markDirty(); renderSteps(j);
+  $("#suLive").textContent = "Step moved to position " + (j + 1) + ".";
+  const nb = stepLi(j).querySelector('[data-act="' + act + '"]');
+  (nb.disabled ? stepLi(j).querySelector("select") : nb).focus();
+});
+$("#suSteps").addEventListener("change", e => {
+  if (!e.target.classList.contains("step-type") || !TYPES[e.target.value]) return;
+  const i = stepIdx(e.target);
+  SU.steps[i] = mkStep(e.target.value, SU.steps[i], true); markDirty(); renderSteps();
+  stepLi(i).querySelector("select").focus();
+});
+for (const k in TYPES) {
+  const b = el("button", "btn small" + (TYPES[k].del ? " del" : ""), TYPES[k].add); b.type = "button";
+  b.title = TYPES[k].label;
+  b.addEventListener("click", () => {
+    SU.steps.push(mkStep(k)); markDirty(); renderSteps();
+    const li = stepLi(SU.steps.length - 1);
+    li.scrollIntoView({ block: "nearest", behavior: still ? "auto" : "smooth" });
+    (li.querySelector("input, textarea") || li.querySelector("select")).focus({ preventScroll: true });
+  });
+  $("#suAdd").append(b);
+}
+
+function setDirty(d) {
+  SU.dirty = d;
+  const st = $("#suState"); st.textContent = d ? "Unsaved changes" : SU.id != null ? "Saved" : ""; st.classList.toggle("dirty", d);
+}
+function markDirty() { if (!SU.dirty) setDirty(true); }
+function syncEdMeta() {
+  $("#suEdTitle").textContent = SU.id != null ? "Edit setup" : "New setup";
+  $("#suDelete").hidden = SU.id == null;
+}
+function loadInto(id, name, steps, dirty) {
+  SU.id = id; SU.name = name;
+  SU.steps = steps.map(x => TYPES[x.type] ? mkStep(x.type, x) : { ...x });
+  $("#suName").value = name; $("#suErr").textContent = "";
+  setDirty(dirty); syncEdMeta(); renderSteps(); renderList();
+}
+const discardOk = () => !SU.dirty || confirm('Discard the unsaved changes to "' + ($("#suName").value.trim() || "this setup") + '"?');
+$("#suName").addEventListener("input", markDirty);
+
+async function loadSetups() {
+  try { SU.list = (await api("GET", "/api/setups")) || []; } catch (x) { if (!(x instanceof Unauth)) toast(x.message); return; }
+  renderList();
+}
+function renderList() {
+  $("#suList").replaceChildren(...SU.list.map(s => {
+    const li = el("li"), b = el("button", "su-item"); b.type = "button";
+    if (s.id === SU.id) b.setAttribute("aria-current", "true");
+    const n = (s.steps || []).length;
+    b.append(el("b", null, s.name), el("small", null, n + (n === 1 ? " step" : " steps") + (s.updated ? " · " + when(s.updated) : "")));
+    b.addEventListener("click", () => {
+      if (s.id === SU.id && !SU.dirty) return;
+      if (discardOk()) loadInto(s.id, s.name, s.steps || [], false);
+    });
+    li.append(b); return li;
+  }));
+  $("#suNone").hidden = SU.list.length > 0;
+}
+$("#suPresets").append(...PRESETS.map(p => {
+  const b = el("button", "btn small", p.name); b.type = "button";
+  b.addEventListener("click", () => {
+    if (!discardOk()) return;
+    loadInto(null, p.name, p.steps, true);
+    $("#suState").textContent = "Preset loaded · not saved yet";
+    $("#suName").focus();
+  });
+  return b;
+}));
+$("#suNew").addEventListener("click", () => { if (discardOk()) { loadInto(null, "", [], false); $("#suName").focus(); } });
+
+async function saveSetup() {
+  const name = $("#suName").value.trim(), err = $("#suErr");
+  err.textContent = "";
+  $("#suSteps").querySelectorAll(".step.bad").forEach(li => { li.classList.remove("bad"); li.querySelector(".step-err").hidden = true; });
+  if (!name) { err.textContent = "Give the setup a name."; $("#suName").focus(); return false; }
+  try {
+    const r = await api("POST", "/api/setups" + (SU.id != null ? "?id=" + encodeURIComponent(SU.id) : ""), { name, steps: SU.steps.map(clean) });
+    if (r && r.id != null) SU.id = r.id;
+    SU.name = name; setDirty(false); syncEdMeta(); loadSetups();
+    return true;
+  } catch (x) {
+    if (x instanceof Unauth) return false;
+    err.textContent = x.message;
+    const m = /step\s+(\d+)/i.exec(x.message), li = m && stepLi(+m[1] - 1);   // server numbers steps from 1
+    if (li) {
+      li.classList.add("bad");
+      const se = li.querySelector(".step-err"); se.textContent = x.message; se.hidden = false;
+      li.scrollIntoView({ block: "center", behavior: still ? "auto" : "smooth" });
+      li.querySelector("select").focus({ preventScroll: true });
+    }
+    return false;
+  }
+}
+$("#suForm").addEventListener("submit", e => { e.preventDefault(); saveSetup(); });
+$("#suDelete").addEventListener("click", async () => {
+  const name = SU.name || $("#suName").value.trim();
+  if (SU.id == null || !confirm('Delete the setup "' + name + '"?\n\nWhat it already put on the VMs stays there. Run Reset first if you want that removed.')) return;
+  try { await api("DELETE", "/api/setups/" + encodeURIComponent(SU.id)); }
+  catch (x) { if (!(x instanceof Unauth)) $("#suErr").textContent = x.message; return; }
+  loadInto(null, "", [], false); loadSetups(); toast('Setup "' + name + '" deleted.');
+});
+
+/* run on a group */
+let runSig = "";
+function syncRunGroups() {
+  if (!data) return;
+  const gs = data.groups.map(g => [g.name, g.machines.filter(m => m.os === "linux").length]);
+  const sig = JSON.stringify(gs); if (sig === runSig) return; runSig = sig;
+  const sel = $("#suGroup"), prev = sel.value, ph = el("option", null, "Choose a group…"); ph.value = "";
+  sel.replaceChildren(ph, ...gs.map(([n, c]) => {
+    const o = el("option", null, n + " · " + (c ? c + " Linux " + (c === 1 ? "VM" : "VMs") : "no Linux VMs")); o.value = n; o.disabled = !c; return o;
+  }));
+  sel.value = gs.some(([n, c]) => n === prev && c) ? prev : "";
+}
+async function runSetup(mode, btn) {
+  const g = $("#suGroup").value, msg = $("#suRunMsg"), say = (cls, t) => { msg.className = cls; msg.textContent = t; };
+  say("", "");
+  if (!SU.steps.length) return say("bad", "Add steps or pick a saved setup first.");
+  if (!g) { $("#suGroup").focus(); return say("bad", "Choose a group first."); }
+  const name = $("#suName").value.trim() || SU.name;
+  if (mode === "reset" && !confirm('Reset "' + name + '" on group ' + g + '?\n\nThis DELETES the folders, files, users and groups this setup created on every Linux VM in ' + g +
+      ', including everything inside them (files in those folders and the users\' home folders). This cannot be undone.')) return;
+  btn.disabled = true;
+  try {
+    if ((SU.dirty || SU.id == null) && !(await saveSetup())) return say("bad", "Not started: the setup could not be saved (see the error above).");
+    const r = await api("POST", "/api/setups/" + encodeURIComponent(SU.id) + "/run", { group: g, mode });
+    const n = Array.isArray(r.machines) ? r.machines.length : r.machines;
+    say("ok", (mode === "apply" ? "Applying" : "Resetting") + ' "' + name + '" on ' + n + " Linux " + (n === 1 ? "VM" : "VMs") + " in " + g + ". Progress below.");
+    jobsSig = ""; pollJobs();
+  } catch (x) { if (!(x instanceof Unauth)) say("bad", x.message); }
+  finally { btn.disabled = false; }
+}
+$("#suApply").addEventListener("click", e => runSetup("apply", e.currentTarget));
+$("#suReset").addEventListener("click", e => runSetup("reset", e.currentTarget));
+
+/* jobs */
+let jobsT = 0, jobsBusy = false, jobsSig = "", openLog = null, lastJobs = [];
+const ST = { ok: "✓ ok", failed: "✕ failed", pending: "pending" };
+async function pollJobs() {
+  if (jobsBusy || suPanel.hidden) return;
+  clearTimeout(jobsT); jobsBusy = true;
+  try { lastJobs = (await api("GET", "/api/jobs")) || []; renderJobs(); $("#suJobsErr").textContent = ""; }
+  catch (x) { if (x instanceof Unauth) return; $("#suJobsErr").textContent = "Could not load runs: " + x.message; }
+  finally { jobsBusy = false; if (!suPanel.hidden && !$("#app").hidden) jobsT = setTimeout(pollJobs, 2000); }
+}
+function renderJobs() {
+  const now = Date.now() / 1000, late = lastJobs.map(j => now - j.created > 30);
+  const sig = JSON.stringify([lastJobs, openLog, late]);
+  if (sig === jobsSig) return; jobsSig = sig;
+  const box = $("#suJobs"), fk = box.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+  box.replaceChildren(...lastJobs.map((j, i) => buildJob(j, late[i])));
+  $("#suNoJobs").hidden = lastJobs.length > 0;
+  if (fk) { const f = box.querySelector('[data-key="' + CSS.escape(fk) + '"]'); if (f) f.focus(); }
+}
+function buildJob(j, late) {
+  const res = j.results || [], cnt = { ok: 0, failed: 0, pending: 0 };
+  res.forEach(r => { cnt[r.status in cnt ? r.status : "pending"]++; });
+  const total = res.length, done = cnt.ok + cnt.failed;
+  const li = el("li", "job" + (j.mode === "reset" ? " reset" : ""));
+  const h = el("div", "job-h");
+  h.append(el("span", "job-tag", j.mode === "reset" ? "RESET" : "APPLY"), el("b", null, j.setup_name || "?"),
+    el("span", "job-g", "→ " + j.grp), el("span", "tm", hhmm(j.created)));
+  const prog = el("p", "job-prog", total ? done + "/" + total + " done" : "No Linux machines");
+  if (cnt.failed) prog.append(", ", el("span", "f", cnt.failed + " failed"));
+  if (total && !cnt.pending) prog.append(el("span", "fin", cnt.failed ? " · finished with errors" : " · finished"));
+  const bar = el("div", "job-bar"), a = el("span", "ok"), b = el("span", "fail");
+  bar.setAttribute("aria-hidden", "true");
+  a.style.width = total ? cnt.ok / total * 100 + "%" : "0"; b.style.width = total ? cnt.failed / total * 100 + "%" : "0";
+  bar.append(a, b);
+  const chips = el("ul", "chips"); chips.setAttribute("aria-label", "Machines in this run");
+  let log = null;
+  for (const r of res) {
+    const key = j.id + ":" + r.machine_id, st = ST[r.status] ? r.status : "pending", open = openLog === key;
+    const c = el("button", "chip s-" + st, (r.hostname || "?") + " " + ST[st]); c.type = "button"; c.dataset.key = key;
+    c.setAttribute("aria-expanded", String(open)); c.setAttribute("aria-controls", "log-" + j.id);
+    if (st === "pending" && late) c.title = "No answer yet: offline, or the agent needs updating";
+    c.addEventListener("click", () => { openLog = open ? null : key; renderJobs(); });
+    const it = el("li"); it.append(c); chips.append(it);
+    if (open) {
+      log = el("div", "job-log"); log.id = "log-" + j.id;
+      log.append(el("p", null, "Log · " + (r.hostname || "?") + " · " + st), el("pre", null, r.log || "(no output yet)"));
+    }
+  }
+  li.append(h, prog, bar, chips);
+  if (late && cnt.pending) {
+    const note = el("p", "job-note", cnt.pending + (cnt.pending === 1 ? " VM has" : " VMs have") +
+      " not answered after 30 s. Offline VMs run it when they next connect; others need the updated agent: re-run ");
+    note.append(el("code", null, "sudo netpolicy connect"), " on them.");
+    li.append(note);
+  }
+  if (log) li.append(log);
+  return li;
+}
+
+/* panel */
+function openSetups() {
+  suPanel.hidden = false; $("#openSetups").setAttribute("aria-expanded", "true");
+  runSig = ""; syncRunGroups(); loadSetups(); jobsSig = ""; pollJobs();
+  suPanel.scrollIntoView({ block: "start", behavior: still ? "auto" : "smooth" });
+  $("#suTitle").focus({ preventScroll: true });
+}
+function closeSetups() {
+  suPanel.hidden = true; clearTimeout(jobsT); $("#openSetups").setAttribute("aria-expanded", "false");
+  $("#openSetups").focus();
+}
+$("#openSetups").addEventListener("click", () => (suPanel.hidden ? openSetups() : closeSetups()));
+$("#suClose").addEventListener("click", closeSetups);
+loadInto(null, "", [], false);
 
 /* ---------- pixel robot ---------- */
 const SPRITE = [

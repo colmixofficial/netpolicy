@@ -26,7 +26,7 @@ def url():
 @pytest.fixture()
 def teacher(url):
     with panel.db() as d:
-        for t in ("events", "machines", "groups"):
+        for t in ("events", "machines", "groups", "setups", "jobs", "job_results"):
             d.execute(f"DELETE FROM {t}")
     panel._fails.clear()
     tok = panel.sign(int(time.time()) + 600)
@@ -141,3 +141,96 @@ def test_panel_down_changes_nothing_and_keeps_events(agent, teacher):
 def test_invalid_allow_hosts_from_panel_is_ignored(agent):
     agent.apply(agent.cfg, {"lock": True, "strict": False, "allow_hosts": "$(reboot)"})
     assert read_calls(agent) == []
+
+
+# ---- exam setups: steps run for real in a temp folder (owner = the current user) -------------------
+import getpass, grp as _grp, pwd as _pwd
+
+
+@pytest.fixture()
+def work(agent, tmp_path, monkeypatch):
+    me = getpass.getuser(); mygroup = _grp.getgrgid(os.getgid()).gr_name
+    base = pathlib.Path("/tmp") / f"examlock-test-{os.getpid()}"
+    monkeypatch.setattr(agent, "ROOTS", agent.ROOTS)
+    yield agent, me, mygroup, base
+    import shutil; shutil.rmtree(base, ignore_errors=True)
+
+
+def job(steps, mode="apply", jid=1):
+    return {"id": jid, "mode": mode, "steps": steps}
+
+
+def test_dir_file_delete_and_reset(work):
+    a, me, g, base = work
+    steps = [{"type": "dir", "path": f"{base}/exam/files", "owner": me, "group": g, "mode": "750"},
+             {"type": "file", "path": f"{base}/exam/files/README.txt", "content": "Hallo\n", "owner": me, "group": g, "mode": "640"}]
+    r = a.run_job(job(steps))
+    assert r["ok"], r["log"]
+    assert (base / "exam/files/README.txt").read_text() == "Hallo\n"
+    assert oct((base / "exam/files").stat().st_mode & 0o777) == "0o750" and oct((base / "exam/files/README.txt").stat().st_mode & 0o777) == "0o640"
+    assert a.run_job(job(steps))["ok"]                                 # applying twice is fine
+    assert a.run_job(job(steps, "reset"))["ok"] and not (base / "exam/files").exists()
+    assert a.run_job(job([{"type": "dir", "path": f"{base}/x", "owner": me, "group": g}, {"type": "delete", "path": f"{base}/x"}]))["ok"]
+    assert not (base / "x").exists()
+
+
+def test_symlink_planted_by_a_student_is_not_followed(work):
+    a, me, g, base = work
+    outside = base.parent / f"examlock-outside-{os.getpid()}"
+    outside.mkdir(); base.mkdir(exist_ok=True)
+    try:
+        (base / "link").symlink_to(outside)
+        r = a.run_job(job([{"type": "file", "path": f"{base}/link/pwned.txt", "content": "x", "owner": me, "group": g}]))
+        assert not r["ok"] and not (outside / "pwned.txt").exists()
+        (base / "target.txt").symlink_to(outside / "secret"); (outside / "secret").write_text("keep")
+        r = a.run_job(job([{"type": "file", "path": f"{base}/target.txt", "content": "new", "owner": me, "group": g}]))
+        assert r["ok"] and (outside / "secret").read_text() == "keep" and (base / "target.txt").read_text() == "new"
+        (base / "dirlink").symlink_to(outside)
+        assert a.run_job(job([{"type": "delete", "path": f"{base}/dirlink"}]))["ok"] and outside.exists()   # link removed, not the target
+    finally:
+        import shutil; shutil.rmtree(outside, ignore_errors=True)
+
+
+@pytest.mark.parametrize("step", [
+    {"type": "dir", "path": "/etc/cron.d/x"}, {"type": "dir", "path": "/exam/../etc/x"}, {"type": "delete", "path": "/home/someone"},
+    {"type": "delete", "path": "/tmp"}, {"type": "user", "name": "root"}, {"type": "user", "name": "x", "groups": ["sudo"]},
+    {"type": "group", "name": "adm"}, {"type": "user_del", "name": "root"}, {"type": "user_del", "name": "nobody"},
+    {"type": "dir", "path": "/exam/x\n"}, {"type": "bash", "cmd": "id"}, {"type": "file", "path": "/exam/a", "mode": "99"},
+    {"type": "user", "name": "x", "password": "a\nb"}])
+def test_agent_refuses_unsafe_steps(work, step):
+    a = work[0]
+    calls = []
+    a.sh = lambda *cmd, stdin=None: calls.append(cmd)
+    r = a.run_job(job([step]))
+    assert not r["ok"] and calls == [], r["log"]
+
+
+def test_user_group_commands(work):
+    a = work[0]
+    calls = []
+    a.sh = lambda *cmd, stdin=None: calls.append((cmd, stdin))
+    a.user_info = lambda n: None
+    a.group_info = lambda n: type("G", (), {"gr_gid": 2000, "gr_name": n})() if n == "pupils" else None
+    r = a.run_job(job([{"type": "group", "name": "pupils"}, {"type": "user", "name": "student", "password": "pw:1", "groups": ["pupils"]}]))
+    assert r["ok"], r["log"]
+    assert calls[0][0] == ("useradd", "-m", "-s", "/bin/bash", "-G", "pupils", "student") and calls[1] == (("chpasswd",), "student:pw:1\n")
+    assert "pw:1" not in r["log"]
+    a.user_info = lambda n: type("U", (), {"pw_uid": 2001})()
+    calls.clear()
+    assert a.run_job(job([{"type": "user", "name": "student"}], "reset"))["ok"] and calls == [(("userdel", "-r", "student"), None)]
+
+
+def test_jobs_through_the_panel_and_results_survive_a_panel_outage(work, teacher):
+    a, me, g, base = work
+    teacher.post("/api/setups", json={"name": "T", "steps": [{"type": "dir", "path": f"{base}/via-panel", "owner": me, "group": g}]})
+    sid = teacher.get("/api/setups").json()[0]["id"]
+    a.step(a.cfg)
+    assert teacher.post(f"/api/setups/{sid}/run", json={"group": "313"}).status_code == 200
+    good = a.cfg["url"]
+    assert a.step(a.cfg) == 1 and (base / "via-panel").is_dir()      # ran; results saved, not yet delivered
+    a.cfg["url"] = "http://127.0.0.1:9"; a.step(a.cfg)
+    assert a.RESULTS.exists()
+    a.cfg["url"] = good; a.step(a.cfg)
+    assert not a.RESULTS.exists()
+    assert teacher.get("/api/jobs").json()[0]["results"][0]["status"] == "ok"
+    assert a.step(a.cfg) == 5                                         # nothing offered again

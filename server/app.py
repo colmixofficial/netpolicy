@@ -1,5 +1,5 @@
 """Exam lock control panel: machines poll this server, the teacher uses the dashboard."""
-import csv, hashlib, hmac, io, os, re, secrets, sqlite3, threading, time
+import csv, hashlib, hmac, io, json, os, posixpath, re, secrets, sqlite3, threading, time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Optional
@@ -25,6 +25,91 @@ SESSION_SECS = 12 * 3600
 KINDS = ("attempt", "tamper", "state", "info")
 STATIC = Path(__file__).parent / "static"
 
+# ---- exam setup steps ----------------------------------------------------------------
+# The agent runs these as root on every Linux VM. Only these fixed step types exist, with strict
+# values; the agent checks them again (agent.py in netpolicy.sh keeps the same rules).
+STEP_ROOTS = ("/home", "/srv", "/opt", "/mnt", "/media", "/tmp", "/exam", "/data")
+PATH_RE = re.compile(r"^/[A-Za-z0-9 _.@+/-]{1,300}$")
+NAME_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
+MODE_RE = re.compile(r"^[0-7]{3,4}$")
+PRIVILEGED_GROUPS = {"root", "sudo", "adm", "admin", "wheel", "shadow", "disk", "docker", "lxd", "staff", "video0"}
+MAX_STEPS, MAX_CONTENT = 100, 65536
+
+
+def _path(v, deleting=False):
+    if not isinstance(v, str) or not PATH_RE.fullmatch(v) or posixpath.normpath(v) != v:
+        raise ValueError("invalid path")
+    root = next((r for r in STEP_ROOTS if v.startswith(r + "/")), None)
+    if not root:
+        raise ValueError("path must be below " + ", ".join(STEP_ROOTS))
+    if deleting and root == "/home" and v.count("/") < 3:
+        raise ValueError("delete users with a user step, not their home folder")
+    return v
+
+
+def _name(v):
+    if not isinstance(v, str) or not NAME_RE.fullmatch(v):
+        raise ValueError("invalid user/group name (lowercase letters, digits, _ -)")
+    return v
+
+
+def validate_step(st):
+    if not isinstance(st, dict):
+        raise ValueError("step must be an object")
+    t = st.get("type")
+    out = {"type": t}
+    if t in ("dir", "file"):
+        out["path"] = _path(st.get("path"))
+        out["owner"] = _name(st.get("owner") or "root")
+        out["group"] = _name(st.get("group") or out["owner"])
+        out["mode"] = st.get("mode") or ("755" if t == "dir" else "644")
+        if not isinstance(out["mode"], str) or not MODE_RE.fullmatch(out["mode"]):
+            raise ValueError("invalid mode")
+        if t == "file":
+            c = st.get("content", "")
+            if not isinstance(c, str) or len(c) > MAX_CONTENT or "\0" in c:
+                raise ValueError("file content too large or binary")
+            out["content"] = c
+    elif t == "delete":
+        out["path"] = _path(st.get("path"), deleting=True)
+    elif t in ("group", "group_del"):
+        out["name"] = _name(st.get("name"))
+        if out["name"] in PRIVILEGED_GROUPS:
+            raise ValueError("privileged group")
+    elif t == "user":
+        out["name"] = _name(st.get("name"))
+        pw = st.get("password") or ""
+        if not isinstance(pw, str) or len(pw) > 128 or any(c in pw for c in "\n\r\0"):
+            raise ValueError("invalid password")
+        out["password"] = pw
+        groups = st.get("groups") or []
+        if not isinstance(groups, list) or len(groups) > 20:
+            raise ValueError("groups must be a list")
+        out["groups"] = [_name(g) for g in groups]
+        if set(out["groups"]) & PRIVILEGED_GROUPS:
+            raise ValueError("privileged group (sudo, adm, ...) is not allowed")
+    elif t == "user_del":
+        out["name"] = _name(st.get("name"))
+        out["remove_home"] = bool(st.get("remove_home", True))
+    else:
+        raise ValueError("unknown step type")
+    return out
+
+
+def validate_steps(steps):
+    if not isinstance(steps, list) or not steps or len(steps) > MAX_STEPS:
+        bad(f"1 to {MAX_STEPS} steps required")
+    out = []
+    for i, st in enumerate(steps, 1):
+        try:
+            out.append(validate_step(st))
+        except ValueError as e:
+            bad(f"step {i}: {e}")
+    if len(json.dumps(out)) > 512 * 1024:
+        bad("setup too large")
+    return out
+
+
 # ---- database ----------------------------------------------------------------
 _db_lock = threading.RLock()
 _conn: Optional[sqlite3.Connection] = None
@@ -36,6 +121,11 @@ CREATE TABLE IF NOT EXISTS machines(id INTEGER PRIMARY KEY AUTOINCREMENT, hostna
   users TEXT DEFAULT '', ip TEXT DEFAULT '', version TEXT DEFAULT '', UNIQUE(hostname, os));
 CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY AUTOINCREMENT, machine_id INT NOT NULL, t REAL NOT NULL,
   kind TEXT NOT NULL, text TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS setups(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, steps TEXT NOT NULL, updated REAL);
+CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY AUTOINCREMENT, setup_name TEXT NOT NULL, grp TEXT NOT NULL,
+  mode TEXT NOT NULL, steps TEXT NOT NULL, created REAL);
+CREATE TABLE IF NOT EXISTS job_results(job_id INT NOT NULL, machine_id INT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
+  log TEXT NOT NULL DEFAULT '', updated REAL, PRIMARY KEY(job_id, machine_id));
 CREATE INDEX IF NOT EXISTS events_machine ON events(machine_id, kind, t);
 """
 
@@ -69,14 +159,14 @@ def bad(msg: str, code: int = 400):
 
 def check_group(name: str) -> str:
     name = name.strip()
-    if not GROUP_RE.match(name) or name.lower() == "all" or not name.strip(". "):   # "." and ".." break URLs
+    if not GROUP_RE.fullmatch(name) or name.lower() == "all" or not name.strip(". "):   # "." and ".." break URLs
         bad("invalid group name")
     return name
 
 
 def check_allow(value: str) -> str:
     value = " ".join(value.split())
-    if not ALLOW_RE.match(value) or len(value) > 500:
+    if not ALLOW_RE.fullmatch(value) or len(value) > 500:
         bad("invalid allow_hosts")
     return value
 
@@ -146,7 +236,7 @@ class Enroll(BaseModel):
 def enroll(body: Enroll):
     if not hmac.compare_digest(body.key.encode(), ENROLL_KEY.encode()):
         bad("wrong enroll key", 403)
-    if not HOST_RE.match(body.hostname) or body.os not in ("linux", "windows"):
+    if not HOST_RE.fullmatch(body.hostname) or body.os not in ("linux", "windows"):
         bad("invalid hostname or os")
     group = check_group(body.group)
     token = secrets.token_urlsafe(32)
@@ -165,6 +255,7 @@ class Poll(BaseModel):
     users: Any = ""
     version: str = ""
     events: Any = None
+    results: Any = None
 
 
 def _text(value: Any, limit: int) -> str:
@@ -183,7 +274,7 @@ def poll(body: Poll, request: Request):
     if not isinstance(events, list):
         events = []
     with db() as c:
-        m = c.execute("SELECT id, grp FROM machines WHERE token_hash=?", (sha(token),)).fetchone() if token else None
+        m = c.execute("SELECT id, grp, os FROM machines WHERE token_hash=?", (sha(token),)).fetchone() if token else None
         if not m:
             bad("unknown token", 401)
         ip = request.client.host if request.client else ""
@@ -200,9 +291,16 @@ def poll(body: Poll, request: Request):
                 t = now
             kind = e.get("kind") if e.get("kind") in KINDS else "info"
             c.execute("INSERT INTO events(machine_id, t, kind, text) VALUES(?,?,?,?)", (m["id"], t, kind, _text(e.get("text"), 300)))
+        for r in (body.results if isinstance(body.results, list) else [])[:20]:
+            if isinstance(r, dict) and isinstance(r.get("job"), int):
+                c.execute("UPDATE job_results SET status=?, log=?, updated=? WHERE job_id=? AND machine_id=? AND status='pending'",
+                          ("ok" if r.get("ok") else "failed", _text(r.get("log"), 4000), now, r["job"], m["id"]))
         g = c.execute("SELECT lock, strict, allow_hosts FROM groups WHERE name=?", (m["grp"],)).fetchone()
+        jobs = [{"id": j["id"], "mode": j["mode"], "steps": json.loads(j["steps"])} for j in c.execute(
+            """SELECT j.id, j.mode, j.steps FROM jobs j JOIN job_results r ON r.job_id=j.id
+               WHERE r.machine_id=? AND r.status='pending' AND ?='linux' ORDER BY j.id LIMIT 3""", (m["id"], m["os"]))]
     return {"lock": bool(g and g["lock"]), "strict": bool(g and g["strict"]),
-            "allow_hosts": g["allow_hosts"] if g else "", "poll": 5}
+            "allow_hosts": g["allow_hosts"] if g else "", "poll": 5, "jobs": jobs}
 
 
 # ---- teacher API -------------------------------------------------------------------
@@ -322,6 +420,7 @@ def machine_move(mid: int, body: MoveIn):
 def machine_delete(mid: int):
     with db() as c:
         c.execute("DELETE FROM events WHERE machine_id=?", (mid,))
+        c.execute("DELETE FROM job_results WHERE machine_id=?", (mid,))
         c.execute("DELETE FROM machines WHERE id=?", (mid,))
     return {"ok": True}
 
@@ -354,3 +453,74 @@ def events_clear(body: ClearIn):
         else:
             c.execute("DELETE FROM events")
     return {"ok": True}
+
+
+# ---- exam setups (teacher) ---------------------------------------------------------
+class SetupIn(BaseModel):
+    name: str
+    steps: Any
+
+
+@app.get("/api/setups", dependencies=[Depends(teacher)])
+def setups_list():
+    with db() as c:
+        return [{"id": r["id"], "name": r["name"], "steps": json.loads(r["steps"]), "updated": r["updated"]}
+                for r in c.execute("SELECT * FROM setups ORDER BY name COLLATE NOCASE")]
+
+
+@app.post("/api/setups", dependencies=[Depends(teacher)])
+def setup_save(body: SetupIn, id: Optional[int] = None):
+    name = body.name.strip()
+    if not 1 <= len(name) <= 60:
+        bad("name: 1 to 60 characters")
+    steps = json.dumps(validate_steps(body.steps))
+    with db() as c:
+        try:
+            if id:
+                if not c.execute("UPDATE setups SET name=?, steps=?, updated=? WHERE id=?", (name, steps, time.time(), id)).rowcount:
+                    bad("no such setup", 404)
+            else:
+                id = c.execute("INSERT INTO setups(name, steps, updated) VALUES(?,?,?)", (name, steps, time.time())).lastrowid
+        except sqlite3.IntegrityError:
+            bad("a setup with this name exists", 409)
+    return {"id": id}
+
+
+@app.delete("/api/setups/{sid}", dependencies=[Depends(teacher)])
+def setup_delete(sid: int):
+    with db() as c:
+        c.execute("DELETE FROM setups WHERE id=?", (sid,))
+    return {"ok": True}
+
+
+class RunIn(BaseModel):
+    group: str
+    mode: str = "apply"   # apply | reset (removes what the setup creates)
+
+
+@app.post("/api/setups/{sid}/run", dependencies=[Depends(teacher)])
+def setup_run(sid: int, body: RunIn):
+    if body.mode not in ("apply", "reset"):
+        bad("mode must be apply or reset")
+    with db() as c:
+        st = c.execute("SELECT name, steps FROM setups WHERE id=?", (sid,)).fetchone()
+        if not st:
+            bad("no such setup", 404)
+        ms = c.execute("SELECT id FROM machines WHERE grp=? AND os='linux'", (body.group,)).fetchall()
+        if not ms:
+            bad("no Linux machines in this group", 409)
+        jid = c.execute("INSERT INTO jobs(setup_name, grp, mode, steps, created) VALUES(?,?,?,?,?)",
+                        (st["name"], body.group, body.mode, st["steps"], time.time())).lastrowid
+        c.executemany("INSERT INTO job_results(job_id, machine_id) VALUES(?,?)", [(jid, m["id"]) for m in ms])
+    return {"job": jid, "machines": len(ms)}
+
+
+@app.get("/api/jobs", dependencies=[Depends(teacher)])
+def jobs_list():
+    with db() as c:
+        out = []
+        for j in c.execute("SELECT id, setup_name, grp, mode, created FROM jobs ORDER BY id DESC LIMIT 15"):
+            res = c.execute("""SELECT r.machine_id, m.hostname, r.status, r.log FROM job_results r
+                               LEFT JOIN machines m ON m.id=r.machine_id WHERE r.job_id=? ORDER BY m.hostname""", (j["id"],))
+            out.append({**dict(j), "results": [dict(r) for r in res]})
+    return out

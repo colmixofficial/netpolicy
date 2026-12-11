@@ -12,7 +12,7 @@ J = {"content-type": "application/json"}
 @pytest.fixture()
 def c():
     with panel.db() as d:
-        for t in ("events", "machines", "groups"):
+        for t in ("events", "machines", "groups", "setups", "jobs", "job_results"):
             d.execute(f"DELETE FROM {t}")
     panel._fails.clear()
     return TestClient(panel.app, base_url="https://testserver")
@@ -91,9 +91,9 @@ def test_events_stored_and_counted(c):
 def test_toggle_settings_reach_agent(c):
     login(c)
     t = enroll(c)["token"]
-    assert poll(c, t).json() == {"lock": False, "strict": False, "allow_hosts": "", "poll": 5}
+    assert poll(c, t).json() == {"lock": False, "strict": False, "allow_hosts": "", "poll": 5, "jobs": []}
     c.post("/api/groups/313", json={"lock": True, "strict": True, "allow_hosts": "academy.lam.lu"}, headers=J)
-    assert poll(c, t).json() == {"lock": True, "strict": True, "allow_hosts": "academy.lam.lu", "poll": 5}
+    assert poll(c, t).json() == {"lock": True, "strict": True, "allow_hosts": "academy.lam.lu", "poll": 5, "jobs": []}
     c.post("/api/groups/all", json={"lock": False}, headers=J)
     assert poll(c, t).json()["lock"] is False
 
@@ -153,3 +153,46 @@ def test_offline_after_20s(c):
 def test_healthz_and_headers(c):
     r = c.get("/healthz")
     assert r.json() == {"ok": True} and "frame-ancestors 'none'" in r.headers["content-security-policy"]
+
+
+GOOD = [{"type": "dir", "path": "/exam/files", "mode": "755"},
+        {"type": "file", "path": "/exam/files/a.txt", "content": "hi", "owner": "student", "group": "pupils"},
+        {"type": "group", "name": "pupils"}, {"type": "user", "name": "student", "password": "pw", "groups": ["pupils"]},
+        {"type": "delete", "path": "/home/student/old"}, {"type": "user_del", "name": "old"}, {"type": "group_del", "name": "oldg"}]
+BAD_STEPS = [{"type": "dir", "path": "/etc/cron.d"}, {"type": "dir", "path": "/exam/../etc"}, {"type": "dir", "path": "exam/x"},
+             {"type": "file", "path": "/home/x/$(id)"}, {"type": "file", "path": "/exam/a", "mode": "9999"},
+             {"type": "delete", "path": "/home/student"}, {"type": "delete", "path": "/home"}, {"type": "user", "name": "Root"},
+             {"type": "user", "name": "a;b"}, {"type": "user", "name": "x", "groups": ["sudo"]}, {"type": "group", "name": "docker"},
+             {"type": "user", "name": "x", "password": "a\nb"}, {"type": "bash", "cmd": "id"}, {"type": "dir", "path": "/exam/a b/\n"},
+             {"type": "file", "path": "/exam/a", "content": "x" * 70000}]
+
+
+def test_setup_validation(c):
+    login(c)
+    for st in BAD_STEPS:
+        r = c.post("/api/setups", json={"name": "x", "steps": [st]}, headers=J)
+        assert r.status_code == 400, st
+    assert c.post("/api/setups", json={"name": "x", "steps": []}, headers=J).status_code == 400
+    assert c.post("/api/setups", json={"name": "x", "steps": [GOOD[0], BAD_STEPS[0]]}, headers=J).json()["detail"].startswith("step 2")
+    assert c.post("/api/setups", json={"name": "ok", "steps": GOOD}, headers=J).status_code == 200
+
+
+def test_setup_job_flow(c):
+    login(c)
+    t1 = enroll(c, "pc1")["token"]; t2 = enroll(c, "pc2")["token"]; enroll(c, "winpc", "windows")
+    sid = c.post("/api/setups", json={"name": "Exam", "steps": GOOD}, headers=J).json()["id"]
+    assert c.post("/api/setups", json={"name": "Exam", "steps": GOOD}, headers=J).status_code == 409
+    assert c.post(f"/api/setups/{sid}/run", json={"group": "nope"}, headers=J).status_code == 409
+    assert c.post(f"/api/setups/{sid}/run", json={"group": "313", "mode": "x"}, headers=J).status_code == 400
+    run = c.post(f"/api/setups/{sid}/run", json={"group": "313", "mode": "apply"}, headers=J).json()
+    assert run["machines"] == 2                              # the Windows PC is skipped
+    job = poll(c, t1).json()["jobs"][0]
+    assert job["id"] == run["job"] and job["mode"] == "apply" and len(job["steps"]) == len(GOOD)
+    assert poll(c, t1, results=[{"job": job["id"], "ok": True, "log": "1 ok"}]).json()["jobs"] == []   # done: not offered again
+    poll(c, t2, results=[{"job": job["id"], "ok": False, "log": "2 FAILED: x"}])
+    jobs = c.get("/api/jobs").json()
+    assert {r["hostname"]: r["status"] for r in jobs[0]["results"]} == {"pc1": "ok", "pc2": "failed"}
+    assert poll(c, t2, results=[{"job": job["id"], "ok": True, "log": "late"}]).status_code == 200
+    assert {r["status"] for r in c.get("/api/jobs").json()[0]["results"]} == {"ok", "failed"}   # a result is final
+    assert c.delete(f"/api/setups/{sid}", headers=J).status_code == 200
+    assert c.get("/api/jobs").json()[0]["setup_name"] == "Exam"     # the job keeps its own copy of the steps

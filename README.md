@@ -65,6 +65,26 @@ sudo netpolicy disconnect                                             # back to 
   then runs until log off or `Stop-ExamLock.cmd` and closes browsers only while the
   panel says "on".
 
+### Exam setups (prepare the VMs from the panel)
+
+In the panel, **Setups** lets you build a named list of steps and apply it to a whole
+group. Each VM runs the steps as root through its agent and reports ok/failed per VM.
+Needs the agent from this version: run `sudo netpolicy connect ...` again on each VM.
+
+Step types (no free shell on purpose): create folder, write file (content, owner, mode),
+delete file/folder, create/delete group, create/delete user (password, extra groups).
+
+- Steps run top to bottom and stop at the first error on a VM. Applying twice is safe.
+- **Reset** removes what the setup created (folders, files, users, groups) including
+  their content. Delete steps are not undone.
+- Paths must be below `/home /srv /opt /mnt /media /tmp /exam /data`. Users cannot be put
+  into `sudo`, `adm`, `docker` and similar groups, and system users/groups (uid/gid under
+  1000) are never touched. Rules are checked in the panel and again on the VM; symlinks
+  planted by students are not followed.
+- Offline VMs run the job when they next connect. Windows PCs are skipped.
+- The panel can now change every connected Linux VM as root: use a long admin password
+  and keep the enroll key private.
+
 ## What it does
 
 | Part | Where |
