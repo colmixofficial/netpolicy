@@ -10,11 +10,19 @@
   Attempts are written to %LOCALAPPDATA%\ExamLock\attempts.log and, if -LogDir
   is given, to <LogDir>\examlock-<COMPUTERNAME>.log as well.
 
+  Panel mode: with -Server, -Key and -Group the PC connects to the exam lock control
+  panel (for example https://examlock.techlab.lu). The panel switches the lock on
+  and off from the teacher's browser, attempts show up there live, and there is no
+  time limit (it runs until log off or Stop-ExamLock). Without -Server nothing changes.
+
   Start it with Start-ExamLock.cmd (same folder).
 #>
 param(
     [int]$Minutes = 120,
-    [string]$LogDir = ""
+    [string]$LogDir = "",
+    [string]$Server = "",
+    [string]$Key = "",
+    [string]$Group = "Default"
 )
 
 # Browsers that get closed (process name = name shown on the page)
@@ -48,7 +56,14 @@ New-Item -ItemType Directory -Force -Path $Base | Out-Null
 Remove-Item $StopFlag -Force -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $PSScriptRoot 'page\index.html') $Page -Force
 $PageUrl = 'file:///' + (($Page -replace '\\', '/') -replace ' ', '%20')
-$Until   = (Get-Date).AddMinutes($Minutes)
+$Server  = $Server.TrimEnd('/')
+$Panel   = [bool]$Server
+if ($Panel) { $Until = (Get-Date).AddYears(1) } else { $Until = (Get-Date).AddMinutes($Minutes) }
+$CfgFile = Join-Path $Base 'agent.json'
+$LockOn  = -not $Panel                    # local mode: always on; panel mode: as the panel says
+$Pending = @()   # events not yet delivered to the panel
+$Token   = ''
+$NextPoll = Get-Date
 
 function Write-Log([string]$Text) {
     $line = '{0:yyyy-MM-dd HH:mm:ss}  {1}  {2}  {3}' -f (Get-Date), $env:COMPUTERNAME, $env:USERNAME, $Text
@@ -101,14 +116,76 @@ function Show-Lock([int]$Count, [string]$App) {
     Start-Process -FilePath 'msedge.exe' -ArgumentList $edgeArgs -ErrorAction SilentlyContinue | Out-Null
 }
 
-Write-Log ("exam lock started, runs until {0:HH:mm}" -f $Until)
+# ---- control panel (only with -Server) ------------------------------------------
+if ($Panel) { try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch { } }
+
+function Get-Epoch { [int]((Get-Date).ToUniversalTime() - (Get-Date '1970-01-01')).TotalSeconds }
+
+function Add-Event([string]$Kind, [string]$Text) {
+    if (-not $Panel) { return }
+    $clean = ($Text -replace '[^\x20-\x7E]', '?')
+    if ($clean.Length -gt 300) { $clean = $clean.Substring(0, 300) }
+    if ($Pending.Count -lt 500) { $script:Pending += @(@{ t = (Get-Epoch); kind = $Kind; text = $clean }) }
+}
+
+function Send-Panel([string]$Path, $Body, [string]$Auth) {
+    $json = ConvertTo-Json -InputObject $Body -Depth 5 -Compress
+    $headers = @{}
+    if ($Auth) { $headers['Authorization'] = "Bearer $Auth" }
+    Invoke-RestMethod -Uri ($Server + $Path) -Method Post -Body $json -ContentType 'application/json' -Headers $headers -TimeoutSec 4 -ErrorAction Stop
+}
+
+function Connect-Panel {
+    try {
+        $r = Send-Panel '/api/agent/enroll' @{ key = $Key; hostname = ($env:COMPUTERNAME -replace '[^A-Za-z0-9.-]', '-'); os = 'windows'; group = $Group } ''
+        ConvertTo-Json -InputObject @{ url = $Server; group = $Group; token = $r.token } -Compress | Set-Content -Path $CfgFile -ErrorAction SilentlyContinue
+        $script:Token = $r.token
+    } catch { $script:Token = '' }
+}
+
+if ($Panel) {
+    # one enrolment per user; a new token is requested when the panel, group or key changed
+    try {
+        $cfg = Get-Content -Path $CfgFile -Raw -ErrorAction Stop | ConvertFrom-Json
+        if ($cfg.url -eq $Server -and $cfg.group -eq $Group -and $cfg.token) { $Token = $cfg.token }
+    } catch { }
+}
+
+# Ask the panel what to do. Panel unreachable: keep the current state (fail-safe).
+function Sync-Panel {
+    if (-not $Token) { Connect-Panel }
+    if (-not $Token) { return }
+    $batch = @($Pending)
+    $sent = $batch.Count
+    try {
+        $state = 'off'; if ($LockOn) { $state = 'on' }
+        $r = Send-Panel '/api/agent/poll' @{ state = $state; users = $env:USERNAME; version = 'win-2.0'; events = $batch } $Token
+        $script:Pending = @($Pending | Select-Object -Skip $sent)
+        $script:LockOn = [bool]$r.lock
+    } catch {
+        if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 401) { $script:Token = '' }   # removed in the panel: enrol again
+    }
+}
+
+Write-Log ("exam lock started, " + $(if ($Panel) { "panel mode ($Server, group $Group)" } else { "runs until {0:HH:mm}" -f $Until }))
+Add-Event 'state' "exam lock started on $env:COMPUTERNAME"
 $count = 0
+$wasOn = $LockOn
 $lastAlarm = (Get-Date).AddDays(-1)
 $reason = 'time is over'
 
 try {
     while ((Get-Date) -lt $Until) {
         if (Test-Path $StopFlag) { $reason = 'Stop-ExamLock was run'; break }
+
+        if ($Panel -and (Get-Date) -ge $NextPoll) {
+            Sync-Panel
+            $NextPoll = (Get-Date).AddSeconds(5)
+            if ($LockOn -and -not $wasOn) { $count = 0; Write-Log 'lock turned on by the panel'; Add-Event 'state' 'lock turned on' }
+            if (-not $LockOn -and $wasOn) { Close-Lock; Write-Log 'lock turned off by the panel'; Add-Event 'state' 'lock turned off' }
+            $wasOn = $LockOn
+        }
+        if (-not $LockOn) { Start-Sleep -Milliseconds 700; continue }   # panel says off: browsers stay untouched
 
         $procs = @(Get-Browsers)
         $alive = @{}
@@ -132,6 +209,7 @@ try {
                 $count++
                 $lastAlarm = Get-Date
                 Write-Log "attempt #${count}: $app"
+                Add-Event 'attempt' "$app opened"
                 Show-Lock $count $app
             }
         }
@@ -149,4 +227,9 @@ finally {
     Start-Sleep -Milliseconds 500
     Remove-Item $EdgeData -Recurse -Force -ErrorAction SilentlyContinue
     Write-Log "exam lock stopped ($reason), $count attempt(s)"
+    if ($Panel -and $Token) {
+        Add-Event 'state' "exam lock stopped ($reason)"
+        $LockOn = $false
+        Sync-Panel
+    }
 }

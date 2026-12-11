@@ -1,0 +1,7 @@
+# Copy to /srv/techlab/platform/caddy-sites/examlock.caddy, then restart Caddy (`techlab restart`; admin is off, so no reload).
+# The panel container joins the external Docker network techlab-web with the alias examlock-web (see docker-compose.yml).
+# Needs a DNS A record: examlock.<domain> -> the server's IP.
+examlock.{$BASE_DOMAIN} {
+	import common
+	reverse_proxy examlock-web:8000
+}

@@ -40,6 +40,31 @@ sudo STRICT=1 netpolicy on                       # block every other outgoing po
 sudo ALLOW_HOSTS="academy.lam.lu" netpolicy on   # keep some sites reachable
 ```
 
+## Control panel (optional)
+
+A web panel (`server/`, see `server/README.md`) lets the teacher switch the lock per
+room from any browser, see which machines are online and watch attempts live
+(who, what they searched, when). Machines connect out to the panel every 5 s.
+Without a panel everything works as described above.
+
+```bash
+# on every Linux machine (the first run asks for an unlock password)
+sudo SERVER=https://examlock.techlab.lu KEY=<enroll key> GROUP=313 bash -c "$(wget -qO- https://raw.githubusercontent.com/colmixofficial/netpolicy/main/install.sh)"
+
+sudo netpolicy connect https://examlock.techlab.lu <enroll key> 313   # the same, from an installed copy
+sudo netpolicy disconnect                                             # back to local mode (password)
+```
+
+- `connect` installs `netpolicy-agent.service` (root, stops are refused, the guard
+  restarts it). The panel then turns the lock on and off; `sudo netpolicy off` still
+  works with the password, but the panel switches it on again if its group is locked.
+- The panel being unreachable never changes the lock: it stays as it is.
+- STRICT and allowed sites are set per group in the panel. Both are checked in the
+  panel and again in the script before they are written to a root-sourced file.
+- Windows: set `SERVER`, `KEY`, `GROUP` at the top of `Start-ExamLock.cmd`. The lock
+  then runs until log off or `Stop-ExamLock.cmd` and closes browsers only while the
+  panel says "on".
+
 ## What it does
 
 | Part | Where |
@@ -48,6 +73,7 @@ sudo ALLOW_HOSTS="academy.lam.lu" netpolicy on   # keep some sites reachable
 | Command | `/usr/local/sbin/netpolicy` |
 | Lock + warning page server | `netpolicy.service` (`systemctl stop` is refused) |
 | Repair check every 15 s | `netpolicy-guard.timer` |
+| Panel agent (only when connected) | `netpolicy-agent.service`, `agent.py` + `agent.json` in the hidden folder |
 | Browser settings (certificate, sound allowed) | Firefox and Chrome/Chromium policies |
 
 - HTTP and HTTPS (ports 80 and 443) from student accounts are redirected to the

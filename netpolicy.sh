@@ -19,6 +19,8 @@
 #           sudo ./netpolicy.sh off      turn it off (asks for the password)
 #           sudo ./netpolicy.sh status   show state, blocked attempts, tampering
 #           sudo ./netpolicy.sh passwd   change the unlock password
+#           sudo ./netpolicy.sh connect URL KEY [GROUP]   let a control panel switch the lock
+#           sudo ./netpolicy.sh disconnect                 go back to local mode (asks for the password)
 #
 #  After the first "on" the command is installed as:  sudo netpolicy on|off|status|passwd
 #
@@ -34,6 +36,8 @@
 #    /usr/local/sbin/netpolicy   the command
 #    netpolicy.service           the lock + warning page, "systemctl stop" is refused
 #    netpolicy-guard.timer       repairs the lock every 15 s if someone tampered with it
+#    netpolicy-agent.service     only when connected to a panel: polls it every 5 s, sends the
+#                                attempts, switches the lock on/off as the panel says
 #
 #  Someone with full root rights can still get around this with enough effort.
 #  It stops the quick tricks, it is not a replacement for a network-level block.
@@ -61,6 +65,12 @@ SYS_CA=/usr/local/share/ca-certificates/$NAME-exam-lock.crt
 CA_KEY=$HIDDEN/ca.key
 CA_CRT=$HIDDEN/ca.crt
 LEAF_KEY=$HIDDEN/leaf.key
+AGENT_UNIT=/etc/systemd/system/$NAME-agent.service
+AGENT_PY=$HIDDEN/agent.py
+AGENT_JSON=$HIDDEN/agent.json
+AGENT_OFFSETS=$HIDDEN/agent-offsets.json
+EVENTS=$HIDDEN/events.tsv                 # events of this script (epoch<TAB>kind<TAB>text)
+VERSION=2.0
 CHROME_DIRS="/etc/opt/chrome/policies/managed /etc/chromium/policies/managed /etc/chromium-browser/policies/managed"
 
 # Settings saved by "on", read again when the lock restarts (for example after a reboot)
@@ -80,7 +90,24 @@ die()  { echo "Error: $*" >&2; exit 1; }
 ipt()  { iptables -w "$@"; }
 ip6()  { ip6tables -w "$@"; }
 have_v6() { command -v ip6tables >/dev/null 2>&1 && ip6tables -w -L OUTPUT -n >/dev/null 2>&1; }
-log()  { logger -t "$NAME" "$*" 2>/dev/null || true; }
+# log [attempt|tamper|state|info] text  -> syslog, and the events file the panel agent sends on
+log() {
+    local kind=info
+    case "${1:-}" in attempt|tamper|state|info) kind=$1; shift ;; esac
+    logger -t "$NAME" "$*" 2>/dev/null || true
+    if [[ -d $HIDDEN ]]; then
+        local text=${*//[$'\t\n\r']/ }
+        ( umask 077; printf '%s\t%s\t%s\n' "$(date +%s)" "$kind" "${text:0:300}" >> "$EVENTS" ) 2>/dev/null || true
+    fi
+}
+
+# These values are written to $CONF, which root sources: only plain characters allowed
+validate_settings() {
+    [[ $ALLOW_HOSTS =~ ^[A-Za-z0-9.\ -]*$ ]] || die "ALLOW_HOSTS may only contain letters, digits, dots, dashes and spaces"
+    [[ $STRICT == 0 || $STRICT == 1 ]]         || die "STRICT must be 0 or 1"
+    [[ $PORT =~ ^[0-9]+$ ]]                    || die "PORT must be a number"
+    [[ $ALLOW_USERS =~ ^[A-Za-z0-9._\ -]*$ ]]  || die "ALLOW_USERS has invalid characters"
+}
 
 existing_users() {
     local u
@@ -149,7 +176,7 @@ verify_password() {
         pw=$(read_secret "Password: ")
         if printf '%s' "$pw" | check_password; then return 0; fi
         echo "Wrong password." >&2
-        log "wrong unlock password (user: ${SUDO_USER:-root})"
+        log tamper "wrong unlock password (user: ${SUDO_USER:-root})"
         sleep 2
     done
     die "3 wrong passwords, the lock stays on"
@@ -183,7 +210,7 @@ make_ca() {
 protected_files() {
     local d
     echo "$BIN $CONF $PASS $UNIT $GUARD_SVC $GUARD_TIMER $WWW/server.py $WWW/index.html $FF_POLICY"
-    echo "$CA_KEY $CA_CRT $LEAF_KEY $FF_CA $SYS_CA"
+    echo "$CA_KEY $CA_CRT $LEAF_KEY $FF_CA $SYS_CA $AGENT_PY $AGENT_JSON $AGENT_UNIT"
     for d in $CHROME_DIRS; do echo "$d/$NAME.json"; done
 }
 protect()   { local f; for f in "$@"; do [[ -f $f ]] && chattr +i "$f" 2>/dev/null; done; return 0; }
@@ -293,15 +320,19 @@ prestart() {
 # -----------------------------------------------------------------------------
 guard() {
     if ! systemctl is-active --quiet "$NAME"; then
-        log "guard: lock service was stopped, starting it again"
+        log tamper "guard: lock service was stopped, starting it again"
         systemctl start "$NAME" || true
     fi
+    if [[ -f $AGENT_JSON ]] && ! systemctl is-active --quiet "$NAME-agent"; then
+        log tamper "guard: panel agent was stopped, starting it again"
+        systemctl start "$NAME-agent" || true
+    fi
     if ! rules_intact; then
-        log "guard: firewall rules were changed, restoring them"
+        log tamper "guard: firewall rules were changed, restoring them"
         rules_up
     fi
     if ! grep -qs "$MARKER" "$FF_POLICY"; then
-        log "guard: browser policy was removed, restoring it"
+        log tamper "guard: browser policy was removed, restoring it"
         unprotect_all
         browsers_on
         protect_all
@@ -376,7 +407,7 @@ HTTPS: for each site name a certificate is made on the fly, signed by this
 machine's own exam-lock root certificate (which the browsers trust while the
 lock is on).
 """
-import html, http.server, ipaddress, pathlib, re, secrets, socketserver, ssl, subprocess, sys, threading, urllib.parse
+import html, http.server, ipaddress, pathlib, re, secrets, socketserver, ssl, subprocess, sys, threading, time, urllib.parse
 
 HERE = pathlib.Path(__file__).resolve().parent
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8088
@@ -480,6 +511,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if n:
             what = f"searched \"{search_term(self.path)}\" on {host}" if search_term(self.path) else url
             print(f"blocked #{n}: {what}"[:250], flush=True)
+            # this server cannot reach the panel (lock firewall): the root agent sends the file on
+            try:
+                with count_lock, open(HERE / "events.tsv", "a", encoding="utf-8") as f:
+                    f.write("%d\tattempt\t%s\n" % (time.time(), re.sub(r"[\t\r\n]+", " ", what)[:300]))
+            except OSError:
+                pass
 
     def do_GET(self):  self._reply()
     def do_POST(self): self._reply()
@@ -847,9 +884,14 @@ EOF
 
 # "systemctl stop" is refused while the lock runs. A temporary drop-in in /run
 # lifts that, only for as long as this script needs to stop or restart it.
+stoppable_units() {
+    echo "$NAME.service $NAME-guard.timer"
+    [[ -f $AGENT_UNIT ]] && echo "$NAME-agent.service"
+    return 0
+}
 allow_stop() {
     local u
-    for u in "$NAME.service" "$NAME-guard.timer"; do
+    for u in $(stoppable_units); do
         mkdir -p "/run/systemd/system/$u.d"
         printf '[Unit]\nRefuseManualStop=no\n' > "/run/systemd/system/$u.d/zz-unlock.conf"
     done
@@ -857,7 +899,7 @@ allow_stop() {
 }
 forbid_stop() {
     local u
-    for u in "$NAME.service" "$NAME-guard.timer"; do
+    for u in "$NAME.service" "$NAME-guard.timer" "$NAME-agent.service"; do
         rm -f "/run/systemd/system/$u.d/zz-unlock.conf"
         rmdir "/run/systemd/system/$u.d" 2>/dev/null || true
     done
@@ -867,20 +909,30 @@ forbid_stop() {
 # -----------------------------------------------------------------------------
 #  Commands
 # -----------------------------------------------------------------------------
-cmd_on() {
+preflight() {
     command -v iptables >/dev/null || die "iptables is missing. Install it with: sudo apt install iptables"
     command -v python3  >/dev/null || die "python3 is missing. Install it with: sudo apt install python3"
     command -v openssl  >/dev/null || die "openssl is missing. Install it with: sudo apt install openssl"
     command -v systemctl >/dev/null || die "systemd is required"
+}
 
-    local was_installed=0
-    [[ -f $UNIT ]] && was_installed=1
+cmd_on() {
+    preflight
     if [[ ! -f $PASS ]]; then
         set_password
-    elif [[ $was_installed == 1 ]]; then
+    elif [[ -f $UNIT ]]; then
         echo "The lock is already installed. Enter the password to apply the new settings."
         verify_password
     fi
+    do_on
+}
+
+# The actual work of "on": no password question (the panel agent calls it through _apply)
+do_on() {
+    preflight
+    validate_settings
+    local was_installed=0
+    [[ -f $UNIT ]] && was_installed=1
 
     if [[ $was_installed == 1 ]]; then
         allow_stop
@@ -914,7 +966,7 @@ EOF
     sleep 1
 
     if systemctl is-active --quiet "$NAME"; then
-        log "lock turned on (user: ${SUDO_USER:-root}, STRICT=$STRICT)"
+        log state "lock turned on (user: ${SUDO_USER:-root}, STRICT=$STRICT${ALLOW_HOSTS:+, allowed: $ALLOW_HOSTS})"
         echo "Exam lock is ON."
         echo "  Web pages for students   -> blocked (http and https), warning page with alarm"
         echo "  sudo apt update/install  -> still works"
@@ -935,6 +987,15 @@ cmd_off() {
         return 0
     fi
     verify_password
+    do_off
+    if [[ -f $AGENT_JSON ]]; then
+        echo "This computer is connected to a control panel: it switches the lock on again"
+        echo "within seconds if the panel still has the group locked."
+    fi
+}
+
+# The actual work of "off". Keeps the panel agent (unit, script, settings) in place.
+do_off() {
     allow_stop
     systemctl disable --now "$NAME-guard.timer" >/dev/null 2>&1 || true
     systemctl disable --now "$NAME" >/dev/null 2>&1 || true
@@ -944,9 +1005,245 @@ cmd_off() {
     rm -rf "$WWW" "$RUN"
     browsers_off
     forbid_stop
-    protect "$BIN" "$PASS" "$CA_KEY" "$CA_CRT" "$LEAF_KEY"   # kept for next time
-    log "lock turned off (user: ${SUDO_USER:-root})"
+    protect "$BIN" "$PASS" "$CA_KEY" "$CA_CRT" "$LEAF_KEY" "$AGENT_PY" "$AGENT_JSON" "$AGENT_UNIT"   # kept for next time
+    log state "lock turned off (user: ${SUDO_USER:-root})"
     echo "Exam lock is OFF. Restart the browser to get the normal start page back."
+}
+
+# -----------------------------------------------------------------------------
+#  Control panel agent (only when connected): runs as root, talks to the panel
+# -----------------------------------------------------------------------------
+write_agent() {
+    cat > "$AGENT_PY" <<'PYEOF'
+#!/usr/bin/env python3
+"""netpolicy panel agent (root, stdlib only).
+
+Every few seconds: send state, logged-in users and new events to the panel, then
+make the lock match what the panel says. Panel unreachable = change nothing.
+"""
+import json, os, pathlib, re, subprocess, sys, time, urllib.error, urllib.request
+
+VERSION = "@VERSION@"
+HIDDEN = pathlib.Path(os.environ.get("NETPOLICY_HIDDEN", "/var/lib/.netpolicy"))
+RUN = pathlib.Path(os.environ.get("NETPOLICY_RUN", "/run/netpolicy"))
+BIN = os.environ.get("NETPOLICY_BIN", "/usr/local/sbin/netpolicy")
+CONF, CFG, OFFSETS = HIDDEN / "config", HIDDEN / "agent.json", HIDDEN / "agent-offsets.json"
+FILES = [HIDDEN / "events.tsv", RUN / "events.tsv"]
+ALLOW_OK = re.compile(r"^[A-Za-z0-9. -]*$")
+KINDS = ("attempt", "tamper", "state", "info")
+
+
+def call(cfg, path, payload, timeout=15):
+    req = urllib.request.Request(cfg["url"] + path, data=json.dumps(payload).encode(),
+                                 headers={"Content-Type": "application/json", "User-Agent": "netpolicy-agent",
+                                          "Authorization": "Bearer " + cfg.get("token", "")})
+    with urllib.request.urlopen(req, timeout=timeout) as r:   # system CA store
+        return json.load(r)
+
+
+def enroll():
+    url, group = sys.argv[2], sys.argv[3]
+    host = subprocess.run(["hostname"], capture_output=True, text=True).stdout.strip()[:63] or "linux"
+    host = re.sub(r"[^A-Za-z0-9.-]", "-", host)
+    try:
+        r = call({"url": url}, "/api/agent/enroll", {"key": os.environ["NETPOLICY_ENROLL_KEY"], "hostname": host, "os": "linux", "group": group})
+    except urllib.error.HTTPError as e:
+        sys.exit("The panel refused: %s %s" % (e.code, e.read()[:200].decode("utf-8", "replace")))
+    except Exception as e:
+        sys.exit("Cannot reach the panel: %s" % e)
+    old = os.umask(0o077)
+    CFG.write_text(json.dumps({"url": url, "token": r["token"], "group": group}))
+    os.umask(old)
+
+
+def load_offsets():
+    try:
+        return json.loads(OFFSETS.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def read_new(offsets):
+    """New complete lines of both event files -> (events, new offsets)."""
+    events, new = [], dict(offsets)
+    for f in FILES:
+        try:
+            st = f.stat()
+        except OSError:
+            continue
+        ino, off = offsets.get(str(f), [None, 0])
+        if ino != st.st_ino or st.st_size < off:   # file was recreated (/run/netpolicy on every restart) or truncated
+            off = 0
+        with open(f, "rb") as fh:
+            fh.seek(off)
+            data = fh.read(256 * 1024)
+        end = data.rfind(b"\n") + 1
+        for line in data[:end].decode("utf-8", "replace").splitlines():
+            parts = line.split("\t", 2)
+            if len(parts) == 3 and parts[0].isdigit():
+                events.append({"t": int(parts[0]), "kind": parts[1] if parts[1] in KINDS else "info", "text": parts[2][:300]})
+        new[str(f)] = [st.st_ino, off + end]
+    events.sort(key=lambda e: e["t"])
+    return events, new
+
+
+def is_active():
+    return subprocess.run(["systemctl", "is-active", "--quiet", "netpolicy"]).returncode == 0
+
+
+def local_config():
+    out = {}
+    try:
+        for line in CONF.read_text().splitlines():
+            k, _, v = line.partition("=")
+            out[k] = v.strip('"')
+    except OSError:
+        pass
+    return out.get("STRICT", "0"), out.get("ALLOW_HOSTS", "")
+
+
+def users():
+    try:
+        who = subprocess.run(["who"], capture_output=True, text=True, timeout=5).stdout
+    except Exception:
+        return ""
+    return " ".join(sorted({ln.split()[0] for ln in who.splitlines() if ln.split()}))
+
+
+def apply(cfg, want):
+    strict = "1" if want.get("strict") else "0"
+    hosts = " ".join(str(want.get("allow_hosts", "")).split())
+    active = is_active()
+    env = dict(os.environ, NETPOLICY_AGENT_TOKEN=cfg["token"], STRICT=strict, ALLOW_HOSTS=hosts)
+    if want.get("lock"):
+        if not ALLOW_OK.match(hosts):
+            print("panel sent invalid allow_hosts, ignored", flush=True)
+            return
+        if not active or local_config() != (strict, hosts):
+            cmd = "on"
+        else:
+            return
+    elif active:
+        cmd = "off"
+    else:
+        return
+    r = subprocess.run([BIN, "_apply", cmd], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=180)
+    print("apply %s: exit %s %s" % (cmd, r.returncode, (r.stdout + r.stderr)[-300:].replace("\n", " ")), flush=True)
+    if r.returncode:
+        time.sleep(10)
+
+
+def step(cfg):
+    """One round: send, then apply. Returns the seconds to wait."""
+    try:
+        offsets = load_offsets()
+        events, new = read_new(offsets)
+        r = call(cfg, "/api/agent/poll", {"state": "on" if is_active() else "off", "users": users(),
+                                          "version": VERSION, "events": events})
+        if new != offsets:   # only after the panel got them
+            OFFSETS.write_text(json.dumps(new))
+        apply(cfg, r)
+        return max(2, min(int(r.get("poll", 5)), 60))
+    except Exception as e:   # panel unreachable or answered nonsense: keep the lock as it is
+        print("poll failed: %s" % e, flush=True)
+        return 10
+
+
+def main():
+    cfg = json.loads(CFG.read_text())
+    print("agent %s for %s" % (VERSION, cfg["url"]), flush=True)
+    while True:
+        time.sleep(step(cfg))
+
+
+if __name__ == "__main__":
+    enroll() if len(sys.argv) > 1 and sys.argv[1] == "enroll" else main()
+PYEOF
+    sed -i "s/@VERSION@/$VERSION/" "$AGENT_PY"
+    chmod 700 "$AGENT_PY"
+    local py; py=$(command -v python3)
+    cat > "$AGENT_UNIT" <<EOF
+[Unit]
+Description=Network policy panel agent
+Wants=network-online.target
+After=network-online.target
+RefuseManualStop=yes
+
+[Service]
+Type=simple
+ExecStart=$py $AGENT_PY
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+}
+
+# Settings valid only while the agent environment carries the right token
+cmd_apply() {
+    local want=${1:-} s=$STRICT h=$ALLOW_HOSTS
+    [[ -f $AGENT_JSON && -n ${NETPOLICY_AGENT_TOKEN:-} ]] || die "refused: only the panel agent may use _apply"
+    python3 -c 'import hmac, json, os, sys
+ok = hmac.compare_digest(json.load(open(sys.argv[1]))["token"], os.environ["NETPOLICY_AGENT_TOKEN"])
+sys.exit(0 if ok else 1)' "$AGENT_JSON" || die "refused: wrong agent token"
+    if [[ -f $CONF ]]; then source "$CONF"; fi     # keeps PORT and ALLOW_USERS
+    STRICT=$s; ALLOW_HOSTS=$h; TLS_PORT=$((PORT + 1))
+    case "$want" in
+        on)  do_on ;;
+        off) do_off ;;
+        *)   die "usage: _apply on|off" ;;
+    esac
+}
+
+cmd_connect() {
+    local url=${1:-} key=${2:-} group=${3:-Default}
+    [[ -n $url && -n $key ]] || die "usage: sudo $NAME connect <URL> <ENROLL_KEY> [GROUP]"
+    url=${url%/}
+    [[ $url =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?$ || $url =~ ^http://(localhost|127\.0\.0\.1)(:[0-9]+)?$ ]] \
+        || die "the panel address must look like https://examlock.techlab.lu"
+    [[ $group =~ ^[A-Za-z0-9\ _.-]{1,40}$ ]] || die "group: 1-40 letters, digits, space, dot, dash, underscore"
+    preflight
+    if [[ ! -f $PASS ]]; then
+        set_password
+    else
+        echo "Enter the unlock password to connect this computer to the panel."
+        verify_password
+    fi
+    [[ -f $AGENT_UNIT ]] && allow_stop
+    unprotect_all
+    make_hidden
+    local self; self=$(readlink -f "${BASH_SOURCE[0]}")
+    [[ $self == "$BIN" ]] || install -m 700 "$self" "$BIN"
+    write_agent
+    if ! NETPOLICY_ENROLL_KEY=$key python3 "$AGENT_PY" enroll "$url" "$group"; then
+        rm -f "$AGENT_PY" "$AGENT_UNIT" "$AGENT_JSON"
+        protect_all; forbid_stop
+        die "could not connect to the panel"
+    fi
+    chmod 600 "$AGENT_JSON"
+    rm -f "$AGENT_OFFSETS"
+    protect_all
+    systemctl daemon-reload
+    systemctl enable "$NAME-agent" >/dev/null 2>&1
+    systemctl restart "$NAME-agent"
+    forbid_stop
+    log info "connected to panel $url, group $group (user: ${SUDO_USER:-root})"
+    echo "Connected to $url as group \"$group\"."
+    echo "The panel switches the lock on and off from now on. Check with: sudo $NAME status"
+}
+
+cmd_disconnect() {
+    [[ -f $AGENT_JSON ]] || { echo "Not connected to a panel."; return 0; }
+    verify_password
+    allow_stop
+    systemctl disable --now "$NAME-agent" >/dev/null 2>&1 || true
+    unprotect_all
+    rm -f "$AGENT_PY" "$AGENT_JSON" "$AGENT_OFFSETS" "$AGENT_UNIT"
+    forbid_stop
+    protect_all
+    log info "disconnected from the panel (user: ${SUDO_USER:-root})"
+    echo "Disconnected. The lock stays as it is; use: sudo $NAME on | off"
 }
 
 cmd_passwd() {
@@ -965,6 +1262,13 @@ cmd_status() {
     fi
     echo "Guard:     $(systemctl is-active "$NAME-guard.timer" 2>/dev/null || true)"
     if [[ -f $PASS ]]; then echo "Password:  set"; else echo "Password:  not set"; fi
+    if [[ -f $AGENT_JSON ]]; then
+        python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); print("Panel:     %s  (group %s)" % (d["url"], d["group"]))' "$AGENT_JSON" 2>/dev/null \
+            || echo "Panel:     connected (settings unreadable)"
+        echo "Agent:     $(systemctl is-active "$NAME-agent" 2>/dev/null || true)"
+    else
+        echo "Panel:     not connected (local mode)"
+    fi
     echo; echo "--- IPv4 nat";    iptables -w -t nat -S $CHAIN 2>/dev/null || echo "(none)"
     echo; echo "--- IPv4 filter"; iptables -w -S $CHAIN 2>/dev/null || echo "(none)"
     if have_v6; then echo; echo "--- IPv6 filter"; ip6tables -w -S $CHAIN 2>/dev/null || echo "(none)"; fi
@@ -980,11 +1284,14 @@ case "${1:-}" in
     off)         cmd_off ;;
     status)      cmd_status ;;
     passwd)      cmd_passwd ;;
+    connect)     shift; cmd_connect "$@" ;;
+    disconnect)  cmd_disconnect ;;
+    _apply)      cmd_apply "${2:-}" ;;
     _prestart)   prestart ;;
     _rules-down) # only allowed while systemd is stopping the lock, use "off" otherwise
                  [[ $(systemctl is-active "$NAME" 2>/dev/null) == active ]] \
                      && die "refused, use: sudo $NAME off"
                  rules_down ;;
     _guard)      guard ;;
-    *) echo "Usage: sudo $0 on | off | status | passwd"; exit 1 ;;
+    *) echo "Usage: sudo $0 on | off | status | passwd | connect URL KEY [GROUP] | disconnect"; exit 1 ;;
 esac
