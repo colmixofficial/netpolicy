@@ -26,3 +26,25 @@ Options to decide with the teacher:
    adds/removes the firewall rules; student users cannot stop it. Same API as the Linux agent
    (poll/enroll), no job runner needed.
 Open question: can IT install a SYSTEM task on the LAM PCs? If not, only option 1 is possible.
+
+### Decided direction (owner, 11.12.): block the network like on Ubuntu, with the exceptions field
+
+The Windows lock should block the network (not only close browsers) and honour the group's
+"allowed sites" list from the panel, like `ALLOW_HOSTS` on Linux. Same panel settings
+(`lock`, `strict`, `allow_hosts`), same poll API.
+
+Plan:
+- A SYSTEM scheduled task (one-time admin install by IT) polls the panel and manages Windows
+  Firewall rules (`New-NetFirewallRule`/`netsh advfirewall`, rule group "ExamLock"): block
+  outbound tcp 80/443 (and udp 443 for QUIC) for non-admin users, allow rules for the IPs
+  resolved from `allow_hosts` (re-resolved at each poll; CDN sites may change IPs), keep DNS
+  and the panel host reachable. STRICT = block all other outbound ports except DNS and the
+  local network, like Linux.
+- Lock off or panel unreachable at start: remove the rules / keep the current state (same
+  fail-safe as Linux). Remove the rules again on uninstall.
+- Keep the user-session `ExamLock.ps1` for the warning page and attempt events (a blocked
+  connection cannot show the page by itself): it can send "tried to open" events when
+  browsers start.
+- Limit: firewall rules filter by IP, so allowed sites that share IPs with others (CDNs) leak
+  or break; hostnames cannot be matched. Same limit exists on Linux.
+- Needs from IT: permission to run a SYSTEM task and to change firewall rules on the exam PCs.
