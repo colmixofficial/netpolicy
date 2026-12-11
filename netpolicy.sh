@@ -1224,7 +1224,7 @@ cmd_connect() {
     chmod 600 "$AGENT_JSON"
     rm -f "$AGENT_OFFSETS"
     protect_all
-    systemctl daemon-reload
+    allow_stop                                  # the unit refuses restarts until this drop-in exists
     systemctl enable "$NAME-agent" >/dev/null 2>&1
     systemctl restart "$NAME-agent"
     forbid_stop
