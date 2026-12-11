@@ -3,9 +3,13 @@
 #  netpolicy.sh  (exam lock)
 #
 #  Blocks web browsing (HTTP port 80 and HTTPS port 443) for normal users
-#  during an exam. Every HTTP request shows a pixel-art "Do not try to cheat"
-#  page with an alarm sound that gets louder with each attempt, and the
-#  browsers open that page as their start page.
+#  during an exam. Every website a student opens, http or https, shows a
+#  pixel-art "Do not try to cheat" page with an alarm sound that gets louder
+#  with each attempt, and the browsers open that page as their start page.
+#
+#  For https sites each machine creates its own small root certificate
+#  (only valid on that machine, key root-only) that the browsers trust, so the
+#  warning page can answer under any https address. "off" removes the trust again.
 #
 #  apt keeps working: "sudo apt update / sudo apt install ..." still download,
 #  because apt downloads as root or as the system user _apt, which are allowed.
@@ -51,6 +55,11 @@ GUARD_TIMER=/etc/systemd/system/$NAME-guard.timer
 FF_DIR=/etc/firefox/policies
 FF_POLICY=$FF_DIR/policies.json
 FF_BACKUP=$FF_POLICY.$NAME-backup
+FF_CA=$FF_DIR/$NAME-ca.crt
+SYS_CA=/usr/local/share/ca-certificates/$NAME-exam-lock.crt
+CA_KEY=$HIDDEN/ca.key
+CA_CRT=$HIDDEN/ca.crt
+LEAF_KEY=$HIDDEN/leaf.key
 CHROME_DIRS="/etc/opt/chrome/policies/managed /etc/chromium/policies/managed /etc/chromium-browser/policies/managed"
 
 # Settings saved by "on", read again when the lock restarts (for example after a reboot)
@@ -59,7 +68,8 @@ case "${1:-}" in
     _prestart|_rules-down|_guard|status) if [[ -f $CONF ]]; then source "$CONF"; fi ;;
 esac
 
-PORT=${PORT:-8088}                        # local port of the warning page
+PORT=${PORT:-8088}                        # local port of the warning page (https: PORT+1)
+TLS_PORT=$((PORT + 1))
 ALLOW_USERS=${ALLOW_USERS:-"root _apt"}   # accounts that keep internet access
 ALLOW_HOSTS=${ALLOW_HOSTS:-""}            # sites students may still reach
 STRICT=${STRICT:-0}                       # 1 = block all other outgoing ports too
@@ -155,9 +165,25 @@ make_hidden() {
     chmod 700 "$HIDDEN"
 }
 
+# Local root certificate for this machine only (created once, key root-only)
+make_ca() {
+    [[ -f $CA_KEY && -f $CA_CRT && -f $LEAF_KEY ]] && return 0
+    unprotect "$CA_KEY" "$CA_CRT" "$LEAF_KEY"
+    ( umask 077
+      openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+          -keyout "$CA_KEY" -out "$CA_CRT" -days 3650 \
+          -subj "/CN=Exam lock CA ($(hostname))" \
+          -addext "basicConstraints=critical,CA:TRUE" \
+          -addext "keyUsage=critical,keyCertSign,cRLSign" >/dev/null 2>&1
+      openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:prime256v1 -out "$LEAF_KEY" 2>/dev/null )
+    chmod 600 "$CA_KEY" "$LEAF_KEY"
+    chmod 644 "$CA_CRT"
+}
+
 protected_files() {
     local d
     echo "$BIN $CONF $PASS $UNIT $GUARD_SVC $GUARD_TIMER $WWW/server.py $WWW/index.html $FF_POLICY"
+    echo "$CA_KEY $CA_CRT $LEAF_KEY $FF_CA $SYS_CA"
     for d in $CHROME_DIRS; do echo "$d/$NAME.json"; done
 }
 protect()   { local f; for f in "$@"; do [[ -f $f ]] && chattr +i "$f" 2>/dev/null; done; return 0; }
@@ -171,6 +197,7 @@ unprotect_all() { unprotect $(protected_files); }
 #  Firewall rules
 # -----------------------------------------------------------------------------
 rules_down() {
+    while ipt -t nat -D OUTPUT -p tcp -m multiport --dports 80,443 -j $CHAIN 2>/dev/null; do :; done
     while ipt -t nat -D OUTPUT -p tcp --dport 80 -j $CHAIN 2>/dev/null; do :; done
     ipt -t nat -F $CHAIN 2>/dev/null || true
     ipt -t nat -X $CHAIN 2>/dev/null || true
@@ -193,14 +220,15 @@ rules_up() {
     # shellcheck disable=SC2086
     v6=$(resolve 6 $ALLOW_HOSTS | grep ':' | grep -vi '^::ffff:' || true)
 
-    # IPv4, port 80: send students to the local warning page
+    # IPv4, ports 80 + 443: send students to the local warning page
     ipt -t nat -N $CHAIN
     for u in $users; do ipt -t nat -A $CHAIN -m owner --uid-owner "$u" -j RETURN; done
     for a in $v4;    do ipt -t nat -A $CHAIN -d "$a" -j RETURN; done
-    ipt -t nat -A $CHAIN -p tcp -j REDIRECT --to-ports "$PORT"
-    ipt -t nat -I OUTPUT -p tcp --dport 80 -j $CHAIN
+    ipt -t nat -A $CHAIN -p tcp --dport 80  -j REDIRECT --to-ports "$PORT"
+    ipt -t nat -A $CHAIN -p tcp --dport 443 -j REDIRECT --to-ports "$TLS_PORT"
+    ipt -t nat -I OUTPUT -p tcp -m multiport --dports 80,443 -j $CHAIN
 
-    # IPv4, port 443 (HTTPS + QUIC): refuse at once, the browser then falls back to http
+    # IPv4 filter: QUIC (udp 443) refused, the browser then uses tcp and lands on the page
     ipt -N $CHAIN
     ipt -A $CHAIN -o lo -j RETURN
     for u in $users; do ipt -A $CHAIN -m owner --uid-owner "$u" -j RETURN; done
@@ -239,7 +267,7 @@ rules_up() {
 
 rules_intact() {
     [[ $(iptables -w -S OUTPUT | sed -n 2p) == "-A OUTPUT -j $CHAIN" ]] || return 1
-    [[ $(iptables -w -t nat -S OUTPUT | sed -n 2p) == "-A OUTPUT -p tcp -m tcp --dport 80 -j $CHAIN" ]] || return 1
+    [[ $(iptables -w -t nat -S OUTPUT | sed -n 2p) == "-A OUTPUT -p tcp -m multiport --dports 80,443 -j $CHAIN" ]] || return 1
     iptables -w -t nat -S $CHAIN 2>/dev/null | grep -q REDIRECT || return 1
     iptables -w -S $CHAIN 2>/dev/null | grep -q REJECT || return 1
     if have_v6; then
@@ -252,7 +280,11 @@ rules_intact() {
 # Runs as ExecStartPre: copy the page where the unprivileged web server can read it
 prestart() {
     mkdir -p "$RUN"
-    install -m 644 "$WWW/server.py" "$WWW/index.html" "$RUN/"
+    chmod 700 "$RUN"
+    install -m 644 "$WWW/server.py" "$WWW/index.html" "$CA_CRT" "$RUN/"
+    install -m 600 "$CA_KEY" "$LEAF_KEY" "$RUN/"
+    # the web server runs as an unprivileged systemd user that owns $RUN
+    chown --reference="$RUN" "$RUN/ca.key" "$RUN/leaf.key"
     rules_up
 }
 
@@ -280,7 +312,11 @@ guard() {
 #  Browser start page (Firefox + Chrome/Chromium policies)
 # -----------------------------------------------------------------------------
 browsers_on() {
-    mkdir -p "$FF_DIR"
+    mkdir -p "$FF_DIR" "$(dirname "$SYS_CA")"
+    install -m 644 "$CA_CRT" "$FF_CA"
+    install -m 644 "$CA_CRT" "$SYS_CA"
+    command -v update-ca-certificates >/dev/null && update-ca-certificates >/dev/null 2>&1 || true
+    local ca_der; ca_der=$(openssl x509 -in "$CA_CRT" -outform DER | base64 -w0)
     if [[ -f $FF_POLICY && ! -f $FF_BACKUP ]] && ! grep -q "$MARKER" "$FF_POLICY"; then
         mv "$FF_POLICY" "$FF_BACKUP"          # keep the school's own policy
     fi
@@ -293,7 +329,8 @@ browsers_on() {
     "HttpsOnlyMode": "disallowed",
     "DNSOverHTTPS": { "Enabled": false, "Locked": true },
     "CaptivePortal": false,
-    "Permissions": { "Autoplay": { "Default": "allow-audio-video", "Locked": true } }
+    "Permissions": { "Autoplay": { "Default": "allow-audio-video", "Locked": true } },
+    "Certificates": { "Install": ["$FF_CA"], "ImportEnterpriseRoots": true }
   }
 }
 EOF
@@ -310,7 +347,10 @@ EOF
   "HttpsOnlyMode": "disallowed",
   "HttpsUpgradesEnabled": false,
   "DnsOverHttpsMode": "off",
-  "AutoplayAllowed": true
+  "AutoplayAllowed": true,
+  "CACertificates": ["$ca_der"],
+  "EncryptedClientHelloEnabled": false,
+  "QuicAllowed": false
 }
 EOF
     done
@@ -324,6 +364,8 @@ browsers_off() {
     fi
     local d
     for d in $CHROME_DIRS; do rm -f "$d/$NAME.json"; done
+    rm -f "$FF_CA" "$SYS_CA"
+    command -v update-ca-certificates >/dev/null && update-ca-certificates --fresh >/dev/null 2>&1 || true
 }
 
 # -----------------------------------------------------------------------------
@@ -332,15 +374,72 @@ browsers_off() {
 write_server() {
     cat > "$WWW/server.py" <<'PYEOF'
 #!/usr/bin/env python3
-"""Answers every HTTP request with the warning page and counts the attempts."""
-import html, http.server, pathlib, socketserver, sys, threading
+"""Answers every HTTP and HTTPS request with the warning page and counts the attempts.
 
+HTTPS: for each site name a certificate is made on the fly, signed by this
+machine's own exam-lock root certificate (which the browsers trust while the
+lock is on).
+"""
+import html, http.server, ipaddress, pathlib, re, secrets, socketserver, ssl, subprocess, sys, threading
+
+HERE = pathlib.Path(__file__).resolve().parent
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8088
-PAGE = pathlib.Path(__file__).with_name("index.html").read_text(encoding="utf-8")
-QUIET = ("detectportal.firefox.com", "connectivity-check", "nmcheck.gnome.org")
-lock = threading.Lock()
+TLS_PORT = int(sys.argv[2]) if len(sys.argv) > 2 else PORT + 1
+PAGE = (HERE / "index.html").read_text(encoding="utf-8")
+QUIET = ("detectportal.firefox.com", "connectivity-check", "connectivitycheck", "nmcheck.gnome.org")
+CERTS = HERE / "certs"
+CERTS.mkdir(exist_ok=True)
+NAME_OK = re.compile(r"^[a-z0-9_.-]{1,253}$")
+
+count_lock = threading.Lock()
 attempts = 0
 
+# ---- certificates -------------------------------------------------------------
+ctx_lock = threading.Lock()
+contexts = {}
+
+def context_for(name):
+    name = (name or "localhost").lower().rstrip(".")
+    if not NAME_OK.match(name):
+        name = "localhost"
+    with ctx_lock:
+        if name in contexts:
+            return contexts[name]
+        crt = CERTS / (name + ".pem")
+        if not crt.exists():
+            try:
+                ipaddress.ip_address(name)
+                san = "IP:" + name
+            except ValueError:
+                san = "DNS:" + name
+            subprocess.run(
+                ["openssl", "req", "-x509", "-new", "-key", str(HERE / "leaf.key"),
+                 "-CA", str(HERE / "ca.crt"), "-CAkey", str(HERE / "ca.key"),
+                 "-subj", "/CN=" + name[:64], "-days", "397",
+                 "-set_serial", str(secrets.randbits(62)),
+                 "-addext", "subjectAltName=" + san,
+                 "-addext", "basicConstraints=critical,CA:FALSE",
+                 "-addext", "extendedKeyUsage=serverAuth",
+                 "-addext", "keyUsage=critical,digitalSignature",
+                 "-out", str(crt)],
+                check=True, capture_output=True, timeout=15)
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.set_alpn_protocols(["http/1.1"])
+        ctx.load_cert_chain(str(crt), str(HERE / "leaf.key"))
+        contexts[name] = ctx
+        return ctx
+
+def pick_certificate(sslsock, server_name, base):
+    try:
+        sslsock.context = context_for(server_name)
+    except Exception:
+        return ssl.ALERT_DESCRIPTION_INTERNAL_ERROR
+    return None
+
+BASE = context_for("localhost")
+BASE.sni_callback = pick_certificate
+
+# ---- web page -----------------------------------------------------------------
 class Handler(http.server.BaseHTTPRequestHandler):
     server_version = "netpolicy"
     sys_version = ""
@@ -355,10 +454,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         page_view = with_body and "text/html" in self.headers.get("Accept", "")
         n = 0
         if page_view and not own and not quiet:
-            with lock:
+            with count_lock:
                 attempts += 1
                 n = attempts
-        url = "http://" + host + self.path
+        url = self.server.scheme + "://" + host + self.path
         tried = "" if own else html.escape(url[:200])
         data = PAGE.replace("{{TRIED}}", tried).replace("{{COUNT}}", str(n)).encode("utf-8")
         self.send_response(200)
@@ -368,8 +467,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         if with_body:
             self.wfile.write(data)
-        if not own and not quiet:
-            print(f"blocked{' #' + str(n) if n else ''}: {url}"[:250], flush=True)
+        if n:
+            print(f"blocked #{n}: {url}"[:250], flush=True)
 
     def do_GET(self):  self._reply()
     def do_POST(self): self._reply()
@@ -379,7 +478,29 @@ class Handler(http.server.BaseHTTPRequestHandler):
 class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+    scheme = "http"
 
+class TLSServer(Server):
+    scheme = "https"
+
+    def finish_request(self, request, client_address):
+        request.settimeout(15)
+        try:
+            tls = BASE.wrap_socket(request, server_side=True)
+        except (ssl.SSLError, OSError):
+            return
+        try:
+            self.RequestHandlerClass(tls, client_address, self)
+        except (ssl.SSLError, OSError):
+            pass
+        finally:
+            try:
+                tls.close()
+            except OSError:
+                pass
+
+tls_server = TLSServer(("127.0.0.1", TLS_PORT), Handler)
+threading.Thread(target=tls_server.serve_forever, daemon=True).start()
 Server(("127.0.0.1", PORT), Handler).serve_forever()
 PYEOF
 }
@@ -663,8 +784,9 @@ RefuseManualStop=yes
 [Service]
 Type=simple
 RuntimeDirectory=$NAME
+RuntimeDirectoryMode=0700
 ExecStartPre=+$BIN _prestart
-ExecStart=$py $RUN/server.py $PORT
+ExecStart=$py $RUN/server.py $PORT $TLS_PORT
 ExecStopPost=+$BIN _rules-down
 Restart=always
 RestartSec=2
@@ -727,6 +849,7 @@ forbid_stop() {
 cmd_on() {
     command -v iptables >/dev/null || die "iptables is missing. Install it with: sudo apt install iptables"
     command -v python3  >/dev/null || die "python3 is missing. Install it with: sudo apt install python3"
+    command -v openssl  >/dev/null || die "openssl is missing. Install it with: sudo apt install openssl"
     command -v systemctl >/dev/null || die "systemd is required"
 
     local was_installed=0
@@ -744,6 +867,7 @@ cmd_on() {
     fi
     unprotect_all
     make_hidden
+    make_ca
 
     cat > "$CONF" <<EOF
 PORT="$PORT"
@@ -771,7 +895,7 @@ EOF
     if systemctl is-active --quiet "$NAME"; then
         log "lock turned on (user: ${SUDO_USER:-root}, STRICT=$STRICT)"
         echo "Exam lock is ON."
-        echo "  Web pages for students   -> blocked, warning page with alarm sound"
+        echo "  Web pages for students   -> blocked (http and https), warning page with alarm"
         echo "  sudo apt update/install  -> still works"
         echo "  Protection               -> password, stop refused, guard every 15 s"
         [[ $STRICT == 1 ]] && echo "  STRICT mode              -> all other outgoing ports blocked too"
@@ -799,7 +923,7 @@ cmd_off() {
     rm -rf "$WWW" "$RUN"
     browsers_off
     forbid_stop
-    protect "$BIN" "$PASS"      # keep the command and the password for next time
+    protect "$BIN" "$PASS" "$CA_KEY" "$CA_CRT" "$LEAF_KEY"   # kept for next time
     log "lock turned off (user: ${SUDO_USER:-root})"
     echo "Exam lock is OFF. Restart the browser to get the normal start page back."
 }

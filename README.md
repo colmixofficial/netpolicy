@@ -49,16 +49,17 @@ sudo ALLOW_HOSTS="academy.lam.lu" netpolicy on   # keep some sites reachable
 | Repair check every 15 s | `netpolicy-guard.timer` |
 | Browser start page | Firefox and Chrome/Chromium policies |
 
-- HTTP (port 80) from student accounts is redirected to the local warning page.
-- HTTPS (port 443) and QUIC from student accounts are refused.
+- HTTP and HTTPS (ports 80 and 443) from student accounts are redirected to the
+  local warning page. QUIC is refused, so browsers fall back to normal HTTPS.
 - `root` and `_apt` keep access, so apt and snap updates work.
 - The password is stored only as a salted PBKDF2 hash.
 - The lock's files are write-protected with `chattr +i`.
 
 ## Limits
 
-- Sites that only allow HTTPS (Google, ChatGPT, ...) show a connection error
-  instead of the warning page. They are still blocked.
+- For https sites each machine creates its own root certificate (key root-only,
+  in the hidden folder) and the browsers trust it while the lock is on. That is
+  how the warning page can answer under any https address. `off` removes the trust.
 - Someone with full `sudo` rights can still get around it with enough effort.
   It stops the quick tricks. For a hard lock, block at the network.
 - Downloads without sudo (`pip install --user`, `git clone`) are blocked too.
