@@ -434,6 +434,7 @@ write_page() {
   .langs { margin-top:.8em; font-size:clamp(.9rem, 2vw, 1.15rem); color:#c9c3e6; line-height:1.6; }
   .tried { margin-top:1.1em; font-size:clamp(.8rem, 1.8vw, 1rem); color:#ffb3c1; }
   .tried code { background:#000; color:var(--cyan); padding:.15em .5em; word-break:break-all; }
+  .altf4 { display:none; margin-top:1em; font-size:clamp(.75rem, 1.5vw, .9rem); color:#c9c3e6; }
   .foot {
     margin-top:1.6em; font-size:clamp(.75rem, 1.6vw, .95rem); letter-spacing:.08em;
     color:#0d0221; background:var(--yellow); padding:.35em .9em; box-shadow:4px 4px 0 #000;
@@ -455,6 +456,7 @@ write_page() {
   <p class="langs">Kein Internet während der Prüfung.<br>Pas d'internet pendant l'épreuve.</p>
   <p class="tried" id="tried">You tried to open: <code>{{TRIED}}</code></p>
   <p class="foot" id="foot">EXAM MODE ACTIVE &middot; GOOD LUCK</p>
+  <p class="altf4" id="altf4">Press Alt+F4 to close this page and get back to your exam.</p>
 </main>
 
 <div class="hazard bottom" aria-hidden="true"></div>
@@ -462,10 +464,14 @@ write_page() {
 <script>
 (() => {
   const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const COUNT = parseInt("{{COUNT}}", 10) || 0;   // attempt number, 0 = start page
+  // Data comes from the Linux page server, or from the address (?n=3&tried=...&alt=1) on Windows
+  const q = new URLSearchParams(location.search);
+  const COUNT = parseInt("{{COUNT}}", 10) || parseInt(q.get("n"), 10) || 0;   // attempt number, 0 = start page
 
   // ---- Texts by attempt ----------------------------------------------------
   const code = document.querySelector("#tried code");
+  if (code.textContent.includes("{{") && q.get("tried")) code.textContent = q.get("tried").slice(0, 200);
+  if (q.get("alt") === "1") document.getElementById("altf4").style.display = "block";
   if (!code.textContent.trim() || code.textContent.includes("{{")) {
     document.getElementById("tried").style.display = "none";
   }

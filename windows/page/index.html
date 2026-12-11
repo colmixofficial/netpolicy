@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Exam mode</title>
+<style>
+  :root { --yellow:#ffd60a; --red:#ff1f1f; --cyan:#4cc9f0; --ink:#f4f1ff; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  html, body { height:100%; }
+  body {
+    background:#1a0b3b; color:var(--ink); overflow:hidden;
+    font-family:"DejaVu Sans Mono","Liberation Mono","Courier New",monospace;
+    display:flex; flex-direction:column; align-items:center; justify-content:center;
+    text-align:center; image-rendering:pixelated;
+  }
+  body.alarm { animation:redflash .25s steps(1) 10; }
+  @keyframes redflash { 50% { background:#5a0b0b; } }
+  main.shake { animation:shake .12s steps(2) 14; }
+  @keyframes shake { 0% { transform:translate(-6px, 2px); } 100% { transform:translate(6px, -2px); } }
+  main { display:flex; flex-direction:column; align-items:center; }
+  #stars { position:fixed; inset:0; width:100%; height:100%; z-index:-2; image-rendering:pixelated; }
+  body.alarm #stars { opacity:.55; }
+  body::after { /* CRT scanlines */
+    content:""; position:fixed; inset:0; pointer-events:none; z-index:5;
+    background:repeating-linear-gradient(to bottom, rgba(0,0,0,.18) 0 2px, transparent 2px 4px);
+  }
+  .hazard {
+    position:fixed; left:0; right:0; height:22px; z-index:4;
+    background:repeating-linear-gradient(-45deg, var(--yellow) 0 14px, #111 14px 28px);
+    animation:slide 1s steps(4) infinite;
+  }
+  .hazard.top { top:0; } .hazard.bottom { bottom:0; }
+  @keyframes slide { to { background-position:39.6px 0; } }
+  #bot { width:min(40vmin, 300px); height:min(40vmin, 300px); image-rendering:pixelated; }
+  h1 {
+    font-size:clamp(2.2rem, 8vw, 5rem); letter-spacing:.12em; color:var(--yellow);
+    text-shadow:4px 4px 0 var(--red), 8px 8px 0 #000; margin:.2em 0 .25em;
+    animation:flash 1s steps(1) infinite;
+  }
+  @keyframes flash { 50% { color:#fff; } }
+  .big { font-size:clamp(1.2rem, 3.6vw, 2.2rem); font-weight:bold; min-height:1.4em; }
+  .cursor { display:inline-block; width:.6em; background:var(--yellow); animation:blink .8s steps(1) infinite; }
+  @keyframes blink { 50% { opacity:0; } }
+  .logged { margin-top:.5em; color:#ff8fa3; font-weight:bold; letter-spacing:.06em; display:none; }
+  .langs { margin-top:.8em; font-size:clamp(.9rem, 2vw, 1.15rem); color:#c9c3e6; line-height:1.6; }
+  .tried { margin-top:1.1em; font-size:clamp(.8rem, 1.8vw, 1rem); color:#ffb3c1; }
+  .tried code { background:#000; color:var(--cyan); padding:.15em .5em; word-break:break-all; }
+  .altf4 { display:none; margin-top:1em; font-size:clamp(.75rem, 1.5vw, .9rem); color:#c9c3e6; }
+  .foot {
+    margin-top:1.6em; font-size:clamp(.75rem, 1.6vw, .95rem); letter-spacing:.08em;
+    color:#0d0221; background:var(--yellow); padding:.35em .9em; box-shadow:4px 4px 0 #000;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation:none !important; }
+  }
+</style>
+</head>
+<body>
+<canvas id="stars" width="200" height="120" aria-hidden="true"></canvas>
+<div class="hazard top" aria-hidden="true"></div>
+
+<main>
+  <canvas id="bot" width="26" height="26" role="img" aria-label="Pixel robot shaking its finger"></canvas>
+  <h1 id="head">EXAM MODE</h1>
+  <p class="big"><span id="msg">Do not try to cheat.</span><span class="cursor">&nbsp;</span></p>
+  <p class="logged" id="logged">Every attempt is logged.</p>
+  <p class="langs">Kein Internet während der Prüfung.<br>Pas d'internet pendant l'épreuve.</p>
+  <p class="tried" id="tried">You tried to open: <code>{{TRIED}}</code></p>
+  <p class="foot" id="foot">EXAM MODE ACTIVE &middot; GOOD LUCK</p>
+  <p class="altf4" id="altf4">Press Alt+F4 to close this page and get back to your exam.</p>
+</main>
+
+<div class="hazard bottom" aria-hidden="true"></div>
+
+<script>
+(() => {
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  // Data comes from the Linux page server, or from the address (?n=3&tried=...&alt=1) on Windows
+  const q = new URLSearchParams(location.search);
+  const COUNT = parseInt("{{COUNT}}", 10) || parseInt(q.get("n"), 10) || 0;   // attempt number, 0 = start page
+
+  // ---- Texts by attempt ----------------------------------------------------
+  const code = document.querySelector("#tried code");
+  if (code.textContent.includes("{{") && q.get("tried")) code.textContent = q.get("tried").slice(0, 200);
+  if (q.get("alt") === "1") document.getElementById("altf4").style.display = "block";
+  if (!code.textContent.trim() || code.textContent.includes("{{")) {
+    document.getElementById("tried").style.display = "none";
+  }
+  if (COUNT > 0) {
+    const heads = ["NICE TRY!", "AGAIN?!", "SERIOUSLY?!", "SERIOUSLY?!", "GAME OVER"];
+    document.getElementById("head").textContent = heads[Math.min(COUNT, 5) - 1];
+    document.getElementById("foot").textContent = "ATTEMPT #" + COUNT + " · GET BACK TO WORK";
+    document.title = "Nice try! Exam mode";
+    if (COUNT >= 2) document.getElementById("logged").style.display = "block";
+  }
+
+  // Typewriter effect
+  const msg = document.getElementById("msg");
+  const full = msg.textContent;
+  if (!still) {
+    let i = 0;
+    msg.textContent = "";
+    const type = () => {
+      msg.textContent = full.slice(0, ++i);
+      setTimeout(type, i >= full.length ? 2600 : 85);
+      if (i >= full.length) i = 0;
+    };
+    setTimeout(type, 400);
+  }
+
+  // ---- Alarm sound (8-bit, made with Web Audio, gets harder each attempt) --
+  function playAlarm(ctx, level) {
+    const t0 = ctx.currentTime + 0.05;
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -12; comp.ratio.value = 8;
+    const master = ctx.createGain(); master.gain.value = 0.9;
+    master.connect(comp); comp.connect(ctx.destination);
+    const drive = ctx.createWaveShaper();            // distortion for the buzzer
+    const curve = new Float32Array(1024);
+    for (let i = 0; i < 1024; i++) curve[i] = Math.tanh((i / 511.5 - 1) * 6);
+    drive.curve = curve; drive.connect(master);
+
+    const tone = (type, f0, f1, start, dur, vol, out = master) => {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = type;
+      o.frequency.setValueAtTime(f0, start);
+      if (f1 !== f0) o.frequency.linearRampToValueAtTime(f1, start + dur);
+      g.gain.setValueAtTime(0, start);
+      g.gain.linearRampToValueAtTime(vol, start + 0.01);
+      g.gain.setValueAtTime(vol, start + dur - 0.03);
+      g.gain.linearRampToValueAtTime(0, start + dur);
+      o.connect(g); g.connect(out);
+      o.start(start); o.stop(start + dur + 0.02);
+    };
+
+    let t = t0;
+    for (let i = 0; i < 2; i++) {                     // BZZZT BZZZT
+      tone("square", 98, 90, t, 0.32, 0.6, drive);
+      tone("sawtooth", 104, 95, t, 0.32, 0.4, drive);
+      t += 0.42;
+    }
+    for (let i = 0; i < Math.min(level, 3); i++) {    // siren, one sweep per attempt
+      tone("sawtooth", 520, 1400, t, 0.28, 0.3);
+      tone("sawtooth", 1400, 520, t + 0.28, 0.28, 0.3);
+      t += 0.56;
+    }
+    if (level >= 2) {                                 // 8-bit "game over"
+      [784, 659, 523, 392].forEach((f, i) => tone("square", f, f, t + i * 0.13, 0.12, 0.35));
+      t += 0.52;
+      tone("square", 196, 175, t, 0.6, 0.4);
+      t += 0.65;
+    }
+    if (level >= 3) {                                 // klaxon honks
+      for (let i = 0; i < 3; i++) {
+        tone("square", 440, 440, t, 0.18, 0.4, drive);
+        tone("square", 466, 466, t, 0.18, 0.3, drive);
+        t += 0.26;
+      }
+    }
+    return t - t0;
+  }
+  window.playAlarm = playAlarm;   // used by tests
+
+  function alarm() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    const ctx = new AC();
+    let played = false;
+    const go = () => {
+      if (played || ctx.state !== "running") return;
+      played = true;
+      playAlarm(ctx, COUNT);
+      if (!still) {
+        document.body.classList.add("alarm");
+        document.querySelector("main").classList.add("shake");
+      }
+    };
+    ctx.resume().then(go).catch(() => {});
+    // If the browser still blocks sound, the first click or key press starts it
+    const unlock = () => ctx.resume().then(go);
+    addEventListener("pointerdown", unlock, { once: true });
+    addEventListener("keydown", unlock, { once: true });
+  }
+  if (COUNT > 0) alarm();
+
+  // ---- Pixel robot ---------------------------------------------------------
+  const bot = document.getElementById("bot").getContext("2d");
+  const SPRITE = [
+    ".......SS.......",
+    "......SSSS......",
+    ".......KK.......",
+    "..KKKKKKKKKKKK..",
+    "..KLLLLLLLLLLK..",
+    "..KLDDDDDDDDLK..",
+    "..KLDEEDDEEDLK..",
+    "..KLDEEDDEEDLK..",
+    "..KLDDDDDDDDLK..",
+    "..KLDDMMMMDDLK..",
+    "..KLDMDDDDMDLK..",
+    "..KLLLLLLLLLLK..",
+    "..KKKKKKKKKKKK..",
+    ".....KGGGGK.....",
+    "..KKKKKKKKKKKK..",
+    "..KGGGGSSGGGGK..",
+    "..KGGGSSSSGGGK..",
+    "..KGGGGSSGGGGK..",
+    "..KGGGGGGGGGGK..",
+    "..KKKKKKKKKKKK..",
+    "...KKK....KKK...",
+    "..KKKK....KKKK..",
+  ];
+  const angry = COUNT >= 3;
+  const C = { K:"#0a0a12", L:"#eef2f6", G:"#b8c0cc", D:"#14213d", E: angry ? "#ff1f1f" : "#4cc9f0", M:"#ff4d6d" };
+  const px = (x, y, c) => { bot.fillStyle = c; bot.fillRect(x, y, 1, 1); };
+
+  function drawBot(t) {
+    const fast  = COUNT > 0 ? 2 : 1;
+    const on    = still ? true : Math.floor(t * fast / 250) % 2 === 0;
+    const wag   = still ? 0 : [-1, 0, 1, 0][Math.floor(t * fast / 140) % 4];
+    const blink = !still && !angry && (t % 3200) < 160;
+    const ox = 3, oy = still ? 2 : 2 + (Math.floor(t / 500) % 2);
+    bot.clearRect(0, 0, 26, 26);
+
+    SPRITE.forEach((row, y) => [...row].forEach((ch, x) => {
+      if (ch === ".") return;
+      let c = C[ch];
+      if (ch === "S") c = on ? "#ff1f1f" : "#5a0b0b";
+      if (ch === "E") c = blink ? C.D : C.E;
+      px(ox + x, oy + y, c);
+    }));
+    if (angry) [[5,6],[10,6]].forEach(([x, y]) => px(ox + x, oy + y, C.D));  // slanted angry eyes
+    if (on) {  // siren rays
+      [[7,-2],[8,-2],[5,-1],[10,-1],[4,1],[11,1]].forEach(([x, y]) => px(ox + x, oy + y, "#ff8fa3"));
+    }
+    // raised arm with wagging finger
+    [[14,14],[15,13],[16,12],[16,11],[16,10]].forEach(([x, y]) => px(ox + x, oy + y, C.G));
+    [[15,8],[16,8],[17,8],[15,9],[16,9],[17,9]].forEach(([x, y]) => px(ox + x, oy + y, C.L));
+    [5,6,7].forEach(y => px(ox + 16 + wag, oy + y, C.L));
+  }
+
+  // ---- Pixel starfield -----------------------------------------------------
+  const sc = document.getElementById("stars").getContext("2d");
+  const stars = Array.from({ length: 90 }, () => ({
+    x: Math.random() * 200, y: Math.random() * 120,
+    v: 0.15 + Math.random() * 0.9,
+  }));
+  function drawStars() {
+    sc.fillStyle = "#1a0b3b"; sc.fillRect(0, 0, 200, 120);
+    for (const s of stars) {
+      if (!still) { s.x -= s.v; if (s.x < 0) { s.x = 200; s.y = Math.random() * 120; } }
+      sc.fillStyle = s.v > 0.7 ? "#ffffff" : s.v > 0.4 ? "#9d8df1" : "#4b3a8c";
+      sc.fillRect(Math.floor(s.x), Math.floor(s.y), 1, 1);
+    }
+  }
+
+  function frame(t) { drawStars(); drawBot(t); if (!still) requestAnimationFrame(frame); }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

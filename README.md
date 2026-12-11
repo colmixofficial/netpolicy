@@ -60,3 +60,25 @@ sudo ALLOW_HOSTS="academy.lam.lu" netpolicy on   # keep some sites reachable
 - Someone with full `sudo` rights can still get around it with enough effort.
   It stops the quick tricks. For a hard lock, block at the network.
 - Downloads without sudo (`pip install --user`, `git clone`) are blocked too.
+
+## Windows version (harmless, no admin rights)
+
+For school PCs where nothing can be installed. Folder `windows/`:
+
+| File | What it does |
+|---|---|
+| `Start-ExamLock.cmd` | Starts the lock for the logged-in user (default 120 minutes, `Start-ExamLock.cmd 90` for 90) |
+| `Stop-ExamLock.cmd` | Stops it |
+| `ExamLock.ps1` | The watcher, runs hidden in the background |
+| `page/index.html` | The same warning page |
+
+While it runs, every browser window that opens (Edge, Chrome, Firefox, Opera,
+Brave, ...) is closed at once and the warning page appears full screen with the
+alarm. The student closes it with Alt+F4 and gets back to work.
+
+- Runs only in the student's own session, needs no admin rights, changes no settings.
+- Stops by itself after the exam time or at log off.
+- Attempts are logged in `%LOCALAPPDATA%\ExamLock\attempts.log`. Set `LOGDIR` in
+  `Start-ExamLock.cmd` to also collect a log per PC in a shared folder.
+- It is a deterrent: a student can end it in Task Manager. It does not block
+  the internet itself, only the browsers.
