@@ -1,0 +1,839 @@
+#!/usr/bin/env bash
+# =============================================================================
+#  netpolicy.sh  (exam lock)
+#
+#  Blocks web browsing (HTTP port 80 and HTTPS port 443) for normal users
+#  during an exam. Every HTTP request shows a pixel-art "Do not try to cheat"
+#  page with an alarm sound that gets louder with each attempt, and the
+#  browsers open that page as their start page.
+#
+#  apt keeps working: "sudo apt update / sudo apt install ..." still download,
+#  because apt downloads as root or as the system user _apt, which are allowed.
+#
+#  Usage:   sudo ./netpolicy.sh on       turn the lock on (stays on after reboot)
+#           sudo ./netpolicy.sh off      turn it off (asks for the password)
+#           sudo ./netpolicy.sh status   show state, blocked attempts, tampering
+#           sudo ./netpolicy.sh passwd   change the unlock password
+#
+#  After the first "on" the command is installed as:  sudo netpolicy on|off|status|passwd
+#
+#  Options (put them after sudo):
+#           sudo STRICT=1 ./netpolicy.sh on
+#               also blocks every other outgoing port for students
+#               (DNS and the local network 10.x / 172.16-31.x / 192.168.x stay open)
+#           sudo ALLOW_HOSTS="academy.lam.lu example.org" ./netpolicy.sh on
+#               sites students may still open (resolved to IPs when the lock starts)
+#
+#  Where things go:
+#    /var/lib/.netpolicy/        hidden folder, root only (settings, password hash, page)
+#    /usr/local/sbin/netpolicy   the command
+#    netpolicy.service           the lock + warning page, "systemctl stop" is refused
+#    netpolicy-guard.timer       repairs the lock every 15 s if someone tampered with it
+#
+#  Someone with full root rights can still get around this with enough effort.
+#  It stops the quick tricks, it is not a replacement for a network-level block.
+#
+#  Works on Ubuntu 22.04 / 24.04 and Linux Mint 21 / 22 (iptables or iptables-nft).
+# =============================================================================
+set -euo pipefail
+
+NAME=netpolicy
+CHAIN=NETPOLICY
+HIDDEN=/var/lib/.$NAME
+WWW=$HIDDEN/www
+CONF=$HIDDEN/config
+PASS=$HIDDEN/pass
+RUN=/run/$NAME
+BIN=/usr/local/sbin/$NAME
+UNIT=/etc/systemd/system/$NAME.service
+GUARD_SVC=/etc/systemd/system/$NAME-guard.service
+GUARD_TIMER=/etc/systemd/system/$NAME-guard.timer
+FF_DIR=/etc/firefox/policies
+FF_POLICY=$FF_DIR/policies.json
+FF_BACKUP=$FF_POLICY.$NAME-backup
+CHROME_DIRS="/etc/opt/chrome/policies/managed /etc/chromium/policies/managed /etc/chromium-browser/policies/managed"
+
+# Settings saved by "on", read again when the lock restarts (for example after a reboot)
+# shellcheck disable=SC1090
+case "${1:-}" in
+    _prestart|_rules-down|_guard|status) if [[ -f $CONF ]]; then source "$CONF"; fi ;;
+esac
+
+PORT=${PORT:-8088}                        # local port of the warning page
+ALLOW_USERS=${ALLOW_USERS:-"root _apt"}   # accounts that keep internet access
+ALLOW_HOSTS=${ALLOW_HOSTS:-""}            # sites students may still reach
+STRICT=${STRICT:-0}                       # 1 = block all other outgoing ports too
+PAGE_URL="http://127.0.0.1:$PORT/"
+MARKER="127.0.0.1:$PORT"                  # how our browser policy files are recognised
+
+die()  { echo "Error: $*" >&2; exit 1; }
+ipt()  { iptables -w "$@"; }
+ip6()  { ip6tables -w "$@"; }
+have_v6() { command -v ip6tables >/dev/null 2>&1 && ip6tables -w -L OUTPUT -n >/dev/null 2>&1; }
+log()  { logger -t "$NAME" "$*" 2>/dev/null || true; }
+
+existing_users() {
+    local u
+    for u in $ALLOW_USERS; do id -u "$u" >/dev/null 2>&1 && echo "$u"; done
+    return 0
+}
+
+# resolve 4|6 host...  ->  one IP per line
+resolve() {
+    local fam=$1 h; shift
+    for h in "$@"; do getent "ahostsv$fam" "$h" 2>/dev/null | awk '{print $1}'; done | sort -u
+}
+
+# -----------------------------------------------------------------------------
+#  Password (PBKDF2-SHA256 hash, the password itself is never stored)
+# -----------------------------------------------------------------------------
+read_secret() {   # prompt, print what was typed (uses the terminal even when piped)
+    local p=""
+    if [[ ! -t 0 ]] && { : </dev/tty; } 2>/dev/null; then
+        IFS= read -rs -p "$1" p </dev/tty || true
+    else
+        IFS= read -rs -p "$1" p || true
+    fi
+    echo >&2
+    printf '%s' "$p"
+}
+
+hash_password() { # password on stdin -> hash line on stdout
+    python3 -c 'import base64, hashlib, os, sys
+pw = sys.stdin.buffer.read(); salt = os.urandom(16); n = 300000
+h = hashlib.pbkdf2_hmac("sha256", pw, salt, n)
+print("pbkdf2-sha256$%d$%s$%s" % (n, base64.b64encode(salt).decode(), base64.b64encode(h).decode()))'
+}
+
+check_password() { # password on stdin, exit 0 if it matches $PASS
+    python3 -c 'import base64, hashlib, hmac, sys
+_, n, salt, h = open(sys.argv[1]).read().strip().split("$")
+d = hashlib.pbkdf2_hmac("sha256", sys.stdin.buffer.read(), base64.b64decode(salt), int(n))
+sys.exit(0 if hmac.compare_digest(d, base64.b64decode(h)) else 1)' "$PASS"
+}
+
+set_password() {
+    local a b
+    for _ in 1 2 3; do
+        a=$(read_secret "Choose an unlock password: ")
+        if [[ ${#a} -lt 6 ]]; then echo "Use at least 6 characters." >&2; continue; fi
+        b=$(read_secret "Repeat the password: ")
+        if [[ $a == "$b" ]]; then
+            make_hidden
+            unprotect "$PASS"
+            ( umask 077; printf '%s' "$a" | hash_password > "$PASS" )
+            chmod 600 "$PASS"
+            protect "$PASS"
+            echo "Password saved."
+            return 0
+        fi
+        echo "The passwords do not match, try again." >&2
+    done
+    die "no password set"
+}
+
+verify_password() {
+    [[ -f $PASS ]] || return 0
+    local pw
+    for _ in 1 2 3; do
+        pw=$(read_secret "Password: ")
+        if printf '%s' "$pw" | check_password; then return 0; fi
+        echo "Wrong password." >&2
+        log "wrong unlock password (user: ${SUDO_USER:-root})"
+        sleep 2
+    done
+    die "3 wrong passwords, the lock stays on"
+}
+
+# -----------------------------------------------------------------------------
+#  Hidden folder + write protection (chattr +i: even root cannot change or
+#  delete the files until the flag is removed)
+# -----------------------------------------------------------------------------
+make_hidden() {
+    mkdir -p "$WWW"
+    chown root:root "$HIDDEN" "$WWW"
+    chmod 700 "$HIDDEN"
+}
+
+protected_files() {
+    local d
+    echo "$BIN $CONF $PASS $UNIT $GUARD_SVC $GUARD_TIMER $WWW/server.py $WWW/index.html $FF_POLICY"
+    for d in $CHROME_DIRS; do echo "$d/$NAME.json"; done
+}
+protect()   { local f; for f in "$@"; do [[ -f $f ]] && chattr +i "$f" 2>/dev/null; done; return 0; }
+unprotect() { local f; for f in "$@"; do [[ -f $f ]] && chattr -i "$f" 2>/dev/null; done; return 0; }
+# shellcheck disable=SC2046
+protect_all()   { protect   $(protected_files); }
+# shellcheck disable=SC2046
+unprotect_all() { unprotect $(protected_files); }
+
+# -----------------------------------------------------------------------------
+#  Firewall rules
+# -----------------------------------------------------------------------------
+rules_down() {
+    while ipt -t nat -D OUTPUT -p tcp --dport 80 -j $CHAIN 2>/dev/null; do :; done
+    ipt -t nat -F $CHAIN 2>/dev/null || true
+    ipt -t nat -X $CHAIN 2>/dev/null || true
+    while ipt -D OUTPUT -j $CHAIN 2>/dev/null; do :; done
+    ipt -F $CHAIN 2>/dev/null || true
+    ipt -X $CHAIN 2>/dev/null || true
+    if have_v6; then
+        while ip6 -D OUTPUT -j $CHAIN 2>/dev/null; do :; done
+        ip6 -F $CHAIN 2>/dev/null || true
+        ip6 -X $CHAIN 2>/dev/null || true
+    fi
+}
+
+rules_up() {
+    rules_down
+    local users v4 v6 u a net
+    users=$(existing_users)
+    # shellcheck disable=SC2086
+    v4=$(resolve 4 $ALLOW_HOSTS | grep -v ':' || true)
+    # shellcheck disable=SC2086
+    v6=$(resolve 6 $ALLOW_HOSTS | grep ':' | grep -vi '^::ffff:' || true)
+
+    # IPv4, port 80: send students to the local warning page
+    ipt -t nat -N $CHAIN
+    for u in $users; do ipt -t nat -A $CHAIN -m owner --uid-owner "$u" -j RETURN; done
+    for a in $v4;    do ipt -t nat -A $CHAIN -d "$a" -j RETURN; done
+    ipt -t nat -A $CHAIN -p tcp -j REDIRECT --to-ports "$PORT"
+    ipt -t nat -I OUTPUT -p tcp --dport 80 -j $CHAIN
+
+    # IPv4, port 443 (HTTPS + QUIC): refuse at once, the browser then falls back to http
+    ipt -N $CHAIN
+    ipt -A $CHAIN -o lo -j RETURN
+    for u in $users; do ipt -A $CHAIN -m owner --uid-owner "$u" -j RETURN; done
+    for a in $v4;    do ipt -A $CHAIN -d "$a" -j RETURN; done
+    ipt -A $CHAIN -p tcp --dport 443 -j REJECT --reject-with tcp-reset
+    ipt -A $CHAIN -p udp --dport 443 -j REJECT
+    if [[ $STRICT == 1 ]]; then
+        ipt -A $CHAIN -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
+        ipt -A $CHAIN -p udp --dport 53 -j RETURN
+        ipt -A $CHAIN -p tcp --dport 53 -j RETURN
+        for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do ipt -A $CHAIN -d $net -j RETURN; done
+        ipt -A $CHAIN -p tcp -j REJECT --reject-with tcp-reset
+        ipt -A $CHAIN -j REJECT
+    fi
+    ipt -I OUTPUT -j $CHAIN
+
+    # IPv6: refuse web ports, the browser then retries over IPv4 and lands on the page
+    if have_v6; then
+        ip6 -N $CHAIN
+        ip6 -A $CHAIN -o lo -j RETURN
+        for u in $users; do ip6 -A $CHAIN -m owner --uid-owner "$u" -j RETURN; done
+        for a in $v6;    do ip6 -A $CHAIN -d "$a" -j RETURN; done
+        ip6 -A $CHAIN -p tcp -m multiport --dports 80,443 -j REJECT --reject-with tcp-reset
+        ip6 -A $CHAIN -p udp --dport 443 -j REJECT
+        if [[ $STRICT == 1 ]]; then
+            ip6 -A $CHAIN -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
+            ip6 -A $CHAIN -p udp --dport 53 -j RETURN
+            ip6 -A $CHAIN -p tcp --dport 53 -j RETURN
+            for net in fc00::/7 fe80::/10; do ip6 -A $CHAIN -d $net -j RETURN; done
+            ip6 -A $CHAIN -p tcp -j REJECT --reject-with tcp-reset
+            ip6 -A $CHAIN -j REJECT
+        fi
+        ip6 -I OUTPUT -j $CHAIN
+    fi
+}
+
+rules_intact() {
+    [[ $(iptables -w -S OUTPUT | sed -n 2p) == "-A OUTPUT -j $CHAIN" ]] || return 1
+    [[ $(iptables -w -t nat -S OUTPUT | sed -n 2p) == "-A OUTPUT -p tcp -m tcp --dport 80 -j $CHAIN" ]] || return 1
+    iptables -w -t nat -S $CHAIN 2>/dev/null | grep -q REDIRECT || return 1
+    iptables -w -S $CHAIN 2>/dev/null | grep -q REJECT || return 1
+    if have_v6; then
+        [[ $(ip6tables -w -S OUTPUT | sed -n 2p) == "-A OUTPUT -j $CHAIN" ]] || return 1
+        ip6tables -w -S $CHAIN 2>/dev/null | grep -q REJECT || return 1
+    fi
+    return 0
+}
+
+# Runs as ExecStartPre: copy the page where the unprivileged web server can read it
+prestart() {
+    mkdir -p "$RUN"
+    install -m 644 "$WWW/server.py" "$WWW/index.html" "$RUN/"
+    rules_up
+}
+
+# -----------------------------------------------------------------------------
+#  Guard: runs every 15 s and repairs the lock if someone tampered with it
+# -----------------------------------------------------------------------------
+guard() {
+    if ! systemctl is-active --quiet "$NAME"; then
+        log "guard: lock service was stopped, starting it again"
+        systemctl start "$NAME" || true
+    fi
+    if ! rules_intact; then
+        log "guard: firewall rules were changed, restoring them"
+        rules_up
+    fi
+    if ! grep -qs "$MARKER" "$FF_POLICY"; then
+        log "guard: browser policy was removed, restoring it"
+        unprotect_all
+        browsers_on
+        protect_all
+    fi
+}
+
+# -----------------------------------------------------------------------------
+#  Browser start page (Firefox + Chrome/Chromium policies)
+# -----------------------------------------------------------------------------
+browsers_on() {
+    mkdir -p "$FF_DIR"
+    if [[ -f $FF_POLICY && ! -f $FF_BACKUP ]] && ! grep -q "$MARKER" "$FF_POLICY"; then
+        mv "$FF_POLICY" "$FF_BACKUP"          # keep the school's own policy
+    fi
+    cat > "$FF_POLICY" <<EOF
+{
+  "policies": {
+    "Homepage": { "URL": "$PAGE_URL", "Locked": true, "StartPage": "homepage-locked" },
+    "OverrideFirstRunPage": "",
+    "OverridePostUpdatePage": "",
+    "HttpsOnlyMode": "disallowed",
+    "DNSOverHTTPS": { "Enabled": false, "Locked": true },
+    "CaptivePortal": false,
+    "Permissions": { "Autoplay": { "Default": "allow-audio-video", "Locked": true } }
+  }
+}
+EOF
+    local d
+    for d in $CHROME_DIRS; do
+        mkdir -p "$d"
+        cat > "$d/$NAME.json" <<EOF
+{
+  "HomepageLocation": "$PAGE_URL",
+  "HomepageIsNewTabPage": false,
+  "ShowHomeButton": true,
+  "RestoreOnStartup": 4,
+  "RestoreOnStartupURLs": ["$PAGE_URL"],
+  "HttpsOnlyMode": "disallowed",
+  "HttpsUpgradesEnabled": false,
+  "DnsOverHttpsMode": "off",
+  "AutoplayAllowed": true
+}
+EOF
+    done
+}
+
+browsers_off() {
+    if [[ -f $FF_BACKUP ]]; then
+        mv -f "$FF_BACKUP" "$FF_POLICY"
+    elif [[ -f $FF_POLICY ]] && grep -q "$MARKER" "$FF_POLICY"; then
+        rm -f "$FF_POLICY"
+    fi
+    local d
+    for d in $CHROME_DIRS; do rm -f "$d/$NAME.json"; done
+}
+
+# -----------------------------------------------------------------------------
+#  Warning page + tiny web server
+# -----------------------------------------------------------------------------
+write_server() {
+    cat > "$WWW/server.py" <<'PYEOF'
+#!/usr/bin/env python3
+"""Answers every HTTP request with the warning page and counts the attempts."""
+import html, http.server, pathlib, socketserver, sys, threading
+
+PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8088
+PAGE = pathlib.Path(__file__).with_name("index.html").read_text(encoding="utf-8")
+QUIET = ("detectportal.firefox.com", "connectivity-check", "nmcheck.gnome.org")
+lock = threading.Lock()
+attempts = 0
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    server_version = "netpolicy"
+    sys_version = ""
+
+    def _reply(self, with_body=True):
+        global attempts
+        if self.path == "/favicon.ico":
+            self.send_response(204); self.end_headers(); return
+        host = self.headers.get("Host", "")
+        own = host.startswith(("127.0.0.1", "localhost"))
+        quiet = any(q in host for q in QUIET)
+        page_view = with_body and "text/html" in self.headers.get("Accept", "")
+        n = 0
+        if page_view and not own and not quiet:
+            with lock:
+                attempts += 1
+                n = attempts
+        url = "http://" + host + self.path
+        tried = "" if own else html.escape(url[:200])
+        data = PAGE.replace("{{TRIED}}", tried).replace("{{COUNT}}", str(n)).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        if with_body:
+            self.wfile.write(data)
+        if not own and not quiet:
+            print(f"blocked{' #' + str(n) if n else ''}: {url}"[:250], flush=True)
+
+    def do_GET(self):  self._reply()
+    def do_POST(self): self._reply()
+    def do_HEAD(self): self._reply(False)
+    def log_message(self, *args): pass
+
+class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+Server(("127.0.0.1", PORT), Handler).serve_forever()
+PYEOF
+}
+
+write_page() {
+    cat > "$WWW/index.html" <<'HTMLEOF'
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Exam mode</title>
+<style>
+  :root { --yellow:#ffd60a; --red:#ff1f1f; --cyan:#4cc9f0; --ink:#f4f1ff; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  html, body { height:100%; }
+  body {
+    background:#1a0b3b; color:var(--ink); overflow:hidden;
+    font-family:"DejaVu Sans Mono","Liberation Mono","Courier New",monospace;
+    display:flex; flex-direction:column; align-items:center; justify-content:center;
+    text-align:center; image-rendering:pixelated;
+  }
+  body.alarm { animation:redflash .25s steps(1) 10; }
+  @keyframes redflash { 50% { background:#5a0b0b; } }
+  main.shake { animation:shake .12s steps(2) 14; }
+  @keyframes shake { 0% { transform:translate(-6px, 2px); } 100% { transform:translate(6px, -2px); } }
+  main { display:flex; flex-direction:column; align-items:center; }
+  #stars { position:fixed; inset:0; width:100%; height:100%; z-index:-2; image-rendering:pixelated; }
+  body.alarm #stars { opacity:.55; }
+  body::after { /* CRT scanlines */
+    content:""; position:fixed; inset:0; pointer-events:none; z-index:5;
+    background:repeating-linear-gradient(to bottom, rgba(0,0,0,.18) 0 2px, transparent 2px 4px);
+  }
+  .hazard {
+    position:fixed; left:0; right:0; height:22px; z-index:4;
+    background:repeating-linear-gradient(-45deg, var(--yellow) 0 14px, #111 14px 28px);
+    animation:slide 1s steps(4) infinite;
+  }
+  .hazard.top { top:0; } .hazard.bottom { bottom:0; }
+  @keyframes slide { to { background-position:39.6px 0; } }
+  #bot { width:min(40vmin, 300px); height:min(40vmin, 300px); image-rendering:pixelated; }
+  h1 {
+    font-size:clamp(2.2rem, 8vw, 5rem); letter-spacing:.12em; color:var(--yellow);
+    text-shadow:4px 4px 0 var(--red), 8px 8px 0 #000; margin:.2em 0 .25em;
+    animation:flash 1s steps(1) infinite;
+  }
+  @keyframes flash { 50% { color:#fff; } }
+  .big { font-size:clamp(1.2rem, 3.6vw, 2.2rem); font-weight:bold; min-height:1.4em; }
+  .cursor { display:inline-block; width:.6em; background:var(--yellow); animation:blink .8s steps(1) infinite; }
+  @keyframes blink { 50% { opacity:0; } }
+  .logged { margin-top:.5em; color:#ff8fa3; font-weight:bold; letter-spacing:.06em; display:none; }
+  .langs { margin-top:.8em; font-size:clamp(.9rem, 2vw, 1.15rem); color:#c9c3e6; line-height:1.6; }
+  .tried { margin-top:1.1em; font-size:clamp(.8rem, 1.8vw, 1rem); color:#ffb3c1; }
+  .tried code { background:#000; color:var(--cyan); padding:.15em .5em; word-break:break-all; }
+  .foot {
+    margin-top:1.6em; font-size:clamp(.75rem, 1.6vw, .95rem); letter-spacing:.08em;
+    color:#0d0221; background:var(--yellow); padding:.35em .9em; box-shadow:4px 4px 0 #000;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation:none !important; }
+  }
+</style>
+</head>
+<body>
+<canvas id="stars" width="200" height="120" aria-hidden="true"></canvas>
+<div class="hazard top" aria-hidden="true"></div>
+
+<main>
+  <canvas id="bot" width="26" height="26" role="img" aria-label="Pixel robot shaking its finger"></canvas>
+  <h1 id="head">EXAM MODE</h1>
+  <p class="big"><span id="msg">Do not try to cheat.</span><span class="cursor">&nbsp;</span></p>
+  <p class="logged" id="logged">Every attempt is logged.</p>
+  <p class="langs">Kein Internet während der Prüfung.<br>Pas d'internet pendant l'épreuve.</p>
+  <p class="tried" id="tried">You tried to open: <code>{{TRIED}}</code></p>
+  <p class="foot" id="foot">EXAM MODE ACTIVE &middot; GOOD LUCK</p>
+</main>
+
+<div class="hazard bottom" aria-hidden="true"></div>
+
+<script>
+(() => {
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const COUNT = parseInt("{{COUNT}}", 10) || 0;   // attempt number, 0 = start page
+
+  // ---- Texts by attempt ----------------------------------------------------
+  const code = document.querySelector("#tried code");
+  if (!code.textContent.trim() || code.textContent.includes("{{")) {
+    document.getElementById("tried").style.display = "none";
+  }
+  if (COUNT > 0) {
+    const heads = ["NICE TRY!", "AGAIN?!", "SERIOUSLY?!", "SERIOUSLY?!", "GAME OVER"];
+    document.getElementById("head").textContent = heads[Math.min(COUNT, 5) - 1];
+    document.getElementById("foot").textContent = "ATTEMPT #" + COUNT + " · GET BACK TO WORK";
+    document.title = "Nice try! Exam mode";
+    if (COUNT >= 2) document.getElementById("logged").style.display = "block";
+  }
+
+  // Typewriter effect
+  const msg = document.getElementById("msg");
+  const full = msg.textContent;
+  if (!still) {
+    let i = 0;
+    msg.textContent = "";
+    const type = () => {
+      msg.textContent = full.slice(0, ++i);
+      setTimeout(type, i >= full.length ? 2600 : 85);
+      if (i >= full.length) i = 0;
+    };
+    setTimeout(type, 400);
+  }
+
+  // ---- Alarm sound (8-bit, made with Web Audio, gets harder each attempt) --
+  function playAlarm(ctx, level) {
+    const t0 = ctx.currentTime + 0.05;
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -12; comp.ratio.value = 8;
+    const master = ctx.createGain(); master.gain.value = 0.9;
+    master.connect(comp); comp.connect(ctx.destination);
+    const drive = ctx.createWaveShaper();            // distortion for the buzzer
+    const curve = new Float32Array(1024);
+    for (let i = 0; i < 1024; i++) curve[i] = Math.tanh((i / 511.5 - 1) * 6);
+    drive.curve = curve; drive.connect(master);
+
+    const tone = (type, f0, f1, start, dur, vol, out = master) => {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = type;
+      o.frequency.setValueAtTime(f0, start);
+      if (f1 !== f0) o.frequency.linearRampToValueAtTime(f1, start + dur);
+      g.gain.setValueAtTime(0, start);
+      g.gain.linearRampToValueAtTime(vol, start + 0.01);
+      g.gain.setValueAtTime(vol, start + dur - 0.03);
+      g.gain.linearRampToValueAtTime(0, start + dur);
+      o.connect(g); g.connect(out);
+      o.start(start); o.stop(start + dur + 0.02);
+    };
+
+    let t = t0;
+    for (let i = 0; i < 2; i++) {                     // BZZZT BZZZT
+      tone("square", 98, 90, t, 0.32, 0.6, drive);
+      tone("sawtooth", 104, 95, t, 0.32, 0.4, drive);
+      t += 0.42;
+    }
+    for (let i = 0; i < Math.min(level, 3); i++) {    // siren, one sweep per attempt
+      tone("sawtooth", 520, 1400, t, 0.28, 0.3);
+      tone("sawtooth", 1400, 520, t + 0.28, 0.28, 0.3);
+      t += 0.56;
+    }
+    if (level >= 2) {                                 // 8-bit "game over"
+      [784, 659, 523, 392].forEach((f, i) => tone("square", f, f, t + i * 0.13, 0.12, 0.35));
+      t += 0.52;
+      tone("square", 196, 175, t, 0.6, 0.4);
+      t += 0.65;
+    }
+    if (level >= 3) {                                 // klaxon honks
+      for (let i = 0; i < 3; i++) {
+        tone("square", 440, 440, t, 0.18, 0.4, drive);
+        tone("square", 466, 466, t, 0.18, 0.3, drive);
+        t += 0.26;
+      }
+    }
+    return t - t0;
+  }
+  window.playAlarm = playAlarm;   // used by tests
+
+  function alarm() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    const ctx = new AC();
+    let played = false;
+    const go = () => {
+      if (played || ctx.state !== "running") return;
+      played = true;
+      playAlarm(ctx, COUNT);
+      if (!still) {
+        document.body.classList.add("alarm");
+        document.querySelector("main").classList.add("shake");
+      }
+    };
+    ctx.resume().then(go).catch(() => {});
+    // If the browser still blocks sound, the first click or key press starts it
+    const unlock = () => ctx.resume().then(go);
+    addEventListener("pointerdown", unlock, { once: true });
+    addEventListener("keydown", unlock, { once: true });
+  }
+  if (COUNT > 0) alarm();
+
+  // ---- Pixel robot ---------------------------------------------------------
+  const bot = document.getElementById("bot").getContext("2d");
+  const SPRITE = [
+    ".......SS.......",
+    "......SSSS......",
+    ".......KK.......",
+    "..KKKKKKKKKKKK..",
+    "..KLLLLLLLLLLK..",
+    "..KLDDDDDDDDLK..",
+    "..KLDEEDDEEDLK..",
+    "..KLDEEDDEEDLK..",
+    "..KLDDDDDDDDLK..",
+    "..KLDDMMMMDDLK..",
+    "..KLDMDDDDMDLK..",
+    "..KLLLLLLLLLLK..",
+    "..KKKKKKKKKKKK..",
+    ".....KGGGGK.....",
+    "..KKKKKKKKKKKK..",
+    "..KGGGGSSGGGGK..",
+    "..KGGGSSSSGGGK..",
+    "..KGGGGSSGGGGK..",
+    "..KGGGGGGGGGGK..",
+    "..KKKKKKKKKKKK..",
+    "...KKK....KKK...",
+    "..KKKK....KKKK..",
+  ];
+  const angry = COUNT >= 3;
+  const C = { K:"#0a0a12", L:"#eef2f6", G:"#b8c0cc", D:"#14213d", E: angry ? "#ff1f1f" : "#4cc9f0", M:"#ff4d6d" };
+  const px = (x, y, c) => { bot.fillStyle = c; bot.fillRect(x, y, 1, 1); };
+
+  function drawBot(t) {
+    const fast  = COUNT > 0 ? 2 : 1;
+    const on    = still ? true : Math.floor(t * fast / 250) % 2 === 0;
+    const wag   = still ? 0 : [-1, 0, 1, 0][Math.floor(t * fast / 140) % 4];
+    const blink = !still && !angry && (t % 3200) < 160;
+    const ox = 3, oy = still ? 2 : 2 + (Math.floor(t / 500) % 2);
+    bot.clearRect(0, 0, 26, 26);
+
+    SPRITE.forEach((row, y) => [...row].forEach((ch, x) => {
+      if (ch === ".") return;
+      let c = C[ch];
+      if (ch === "S") c = on ? "#ff1f1f" : "#5a0b0b";
+      if (ch === "E") c = blink ? C.D : C.E;
+      px(ox + x, oy + y, c);
+    }));
+    if (angry) [[5,6],[10,6]].forEach(([x, y]) => px(ox + x, oy + y, C.D));  // slanted angry eyes
+    if (on) {  // siren rays
+      [[7,-2],[8,-2],[5,-1],[10,-1],[4,1],[11,1]].forEach(([x, y]) => px(ox + x, oy + y, "#ff8fa3"));
+    }
+    // raised arm with wagging finger
+    [[14,14],[15,13],[16,12],[16,11],[16,10]].forEach(([x, y]) => px(ox + x, oy + y, C.G));
+    [[15,8],[16,8],[17,8],[15,9],[16,9],[17,9]].forEach(([x, y]) => px(ox + x, oy + y, C.L));
+    [5,6,7].forEach(y => px(ox + 16 + wag, oy + y, C.L));
+  }
+
+  // ---- Pixel starfield -----------------------------------------------------
+  const sc = document.getElementById("stars").getContext("2d");
+  const stars = Array.from({ length: 90 }, () => ({
+    x: Math.random() * 200, y: Math.random() * 120,
+    v: 0.15 + Math.random() * 0.9,
+  }));
+  function drawStars() {
+    sc.fillStyle = "#1a0b3b"; sc.fillRect(0, 0, 200, 120);
+    for (const s of stars) {
+      if (!still) { s.x -= s.v; if (s.x < 0) { s.x = 200; s.y = Math.random() * 120; } }
+      sc.fillStyle = s.v > 0.7 ? "#ffffff" : s.v > 0.4 ? "#9d8df1" : "#4b3a8c";
+      sc.fillRect(Math.floor(s.x), Math.floor(s.y), 1, 1);
+    }
+  }
+
+  function frame(t) { drawStars(); drawBot(t); if (!still) requestAnimationFrame(frame); }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
+HTMLEOF
+}
+
+write_units() {
+    local py; py=$(command -v python3)
+    cat > "$UNIT" <<EOF
+[Unit]
+Description=Network policy service
+Wants=network-pre.target
+After=network-pre.target
+RefuseManualStop=yes
+
+[Service]
+Type=simple
+RuntimeDirectory=$NAME
+ExecStartPre=+$BIN _prestart
+ExecStart=$py $RUN/server.py $PORT
+ExecStopPost=+$BIN _rules-down
+Restart=always
+RestartSec=2
+DynamicUser=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+    cat > "$GUARD_SVC" <<EOF
+[Unit]
+Description=Network policy check
+
+[Service]
+Type=oneshot
+ExecStart=$BIN _guard
+EOF
+
+    cat > "$GUARD_TIMER" <<EOF
+[Unit]
+Description=Network policy check timer
+RefuseManualStop=yes
+
+[Timer]
+OnBootSec=15s
+OnUnitActiveSec=15s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
+EOF
+}
+
+# "systemctl stop" is refused while the lock runs. A temporary drop-in in /run
+# lifts that, only for as long as this script needs to stop or restart it.
+allow_stop() {
+    local u
+    for u in "$NAME.service" "$NAME-guard.timer"; do
+        mkdir -p "/run/systemd/system/$u.d"
+        printf '[Unit]\nRefuseManualStop=no\n' > "/run/systemd/system/$u.d/zz-unlock.conf"
+    done
+    systemctl daemon-reload
+}
+forbid_stop() {
+    local u
+    for u in "$NAME.service" "$NAME-guard.timer"; do
+        rm -f "/run/systemd/system/$u.d/zz-unlock.conf"
+        rmdir "/run/systemd/system/$u.d" 2>/dev/null || true
+    done
+    systemctl daemon-reload
+}
+
+# -----------------------------------------------------------------------------
+#  Commands
+# -----------------------------------------------------------------------------
+cmd_on() {
+    command -v iptables >/dev/null || die "iptables is missing. Install it with: sudo apt install iptables"
+    command -v python3  >/dev/null || die "python3 is missing. Install it with: sudo apt install python3"
+    command -v systemctl >/dev/null || die "systemd is required"
+
+    local was_installed=0
+    [[ -f $UNIT ]] && was_installed=1
+    if [[ ! -f $PASS ]]; then
+        set_password
+    elif [[ $was_installed == 1 ]]; then
+        echo "The lock is already installed. Enter the password to apply the new settings."
+        verify_password
+    fi
+
+    if [[ $was_installed == 1 ]]; then
+        allow_stop
+        systemctl stop "$NAME-guard.timer" 2>/dev/null || true
+    fi
+    unprotect_all
+    make_hidden
+
+    cat > "$CONF" <<EOF
+PORT="$PORT"
+ALLOW_USERS="$ALLOW_USERS"
+ALLOW_HOSTS="$ALLOW_HOSTS"
+STRICT="$STRICT"
+EOF
+    chmod 600 "$CONF"
+    local self; self=$(readlink -f "${BASH_SOURCE[0]}")
+    [[ $self == "$BIN" ]] || install -m 700 "$self" "$BIN"
+    write_page
+    write_server
+    write_units
+    browsers_on
+    protect_all
+
+    [[ $was_installed == 1 ]] || allow_stop
+    systemctl daemon-reload
+    systemctl enable "$NAME" "$NAME-guard.timer" >/dev/null 2>&1
+    systemctl restart "$NAME"
+    systemctl restart "$NAME-guard.timer"
+    forbid_stop
+    sleep 1
+
+    if systemctl is-active --quiet "$NAME"; then
+        log "lock turned on (user: ${SUDO_USER:-root}, STRICT=$STRICT)"
+        echo "Exam lock is ON."
+        echo "  Web pages for students   -> blocked, warning page with alarm sound"
+        echo "  sudo apt update/install  -> still works"
+        echo "  Protection               -> password, stop refused, guard every 15 s"
+        [[ $STRICT == 1 ]] && echo "  STRICT mode              -> all other outgoing ports blocked too"
+        [[ -n $ALLOW_HOSTS ]] && echo "  Still allowed            -> $ALLOW_HOSTS"
+        echo "Close and reopen the browser so it shows the new start page."
+        echo "Turn it off with: sudo $NAME off"
+    else
+        journalctl -u "$NAME" -n 20 --no-pager || true
+        die "the service did not start (see the log above)"
+    fi
+}
+
+cmd_off() {
+    if [[ ! -f $UNIT ]] && ! iptables -w -S $CHAIN >/dev/null 2>&1; then
+        echo "Exam lock is already off."
+        return 0
+    fi
+    verify_password
+    allow_stop
+    systemctl disable --now "$NAME-guard.timer" >/dev/null 2>&1 || true
+    systemctl disable --now "$NAME" >/dev/null 2>&1 || true
+    unprotect_all
+    rules_down
+    rm -f "$UNIT" "$GUARD_SVC" "$GUARD_TIMER" "$CONF"
+    rm -rf "$WWW" "$RUN"
+    browsers_off
+    forbid_stop
+    protect "$BIN" "$PASS"      # keep the command and the password for next time
+    log "lock turned off (user: ${SUDO_USER:-root})"
+    echo "Exam lock is OFF. Restart the browser to get the normal start page back."
+}
+
+cmd_passwd() {
+    if [[ -f $PASS ]]; then
+        echo "Enter the current password first."
+        verify_password
+    fi
+    set_password
+}
+
+cmd_status() {
+    if systemctl is-active --quiet "$NAME" 2>/dev/null; then
+        echo "Exam lock: ON  (STRICT=$STRICT, port $PORT)"
+    else
+        echo "Exam lock: OFF"
+    fi
+    echo "Guard:     $(systemctl is-active "$NAME-guard.timer" 2>/dev/null || true)"
+    if [[ -f $PASS ]]; then echo "Password:  set"; else echo "Password:  not set"; fi
+    echo; echo "--- IPv4 nat";    iptables -w -t nat -S $CHAIN 2>/dev/null || echo "(none)"
+    echo; echo "--- IPv4 filter"; iptables -w -S $CHAIN 2>/dev/null || echo "(none)"
+    if have_v6; then echo; echo "--- IPv6 filter"; ip6tables -w -S $CHAIN 2>/dev/null || echo "(none)"; fi
+    echo; echo "--- Last blocked attempts and tampering"
+    journalctl -t "$NAME" -u "$NAME" --no-pager -o short -n 300 2>/dev/null \
+        | grep -E 'blocked|guard:|wrong unlock|turned o' | tail -n 20 || echo "(none)"
+}
+
+[[ $EUID -eq 0 ]] || die "run it with sudo:  sudo $0 ${1:-on}"
+
+case "${1:-}" in
+    on)          cmd_on ;;
+    off)         cmd_off ;;
+    status)      cmd_status ;;
+    passwd)      cmd_passwd ;;
+    _prestart)   prestart ;;
+    _rules-down) # only allowed while systemd is stopping the lock, use "off" otherwise
+                 [[ $(systemctl is-active "$NAME" 2>/dev/null) == active ]] \
+                     && die "refused, use: sudo $NAME off"
+                 rules_down ;;
+    _guard)      guard ;;
+    *) echo "Usage: sudo $0 on | off | status | passwd"; exit 1 ;;
+esac
