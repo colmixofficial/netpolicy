@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <title>Exam Lock · Control panel</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23ffd60a'/%3E%3Cpath d='M4 7V5a4 4 0 0 1 8 0v2h1v7H3V7zm2 0h4V5a2 2 0 0 0-4 0z' fill='%231a0b3b'/%3E%3C/svg%3E">
 <style>
   :root {
     --bg:#1a0b3b; --panel:#231049; --panel2:#2d1760; --line:#4b3a8c; --line2:#6b5bb0;
@@ -133,9 +134,11 @@
     display:grid; grid-template-columns:max-content minmax(0,1fr); align-items:center; gap:.6rem 1.6rem;
     margin:.2rem 1rem .9rem; padding:.65rem .85rem; background:#1c0b40; border:1px solid var(--line); border-radius:8px;
   }
-  .g-toggles { display:grid; gap:.3rem; }
-  .g-opts .strict { display:grid; grid-template-columns:20px auto; column-gap:.55rem; min-height:32px; line-height:1.2; }
-  .g-opts .strict small { grid-column:2; font-size:.78rem; }
+  .g-toggles { display:flex; flex-wrap:wrap; gap:.35rem; }
+  .g-opts .strict { display:inline-flex; gap:.4rem; min-height:34px; padding:.1rem .65rem .1rem .45rem; border:2px solid var(--line2); border-radius:999px; font-size:.82rem; letter-spacing:.04em; line-height:1; white-space:nowrap; }
+  .g-opts .strict input { width:17px; height:17px; margin:0; }
+  .g-opts .strict:has(input:checked) { border-color:var(--yellow); background:#ffd60a1f; color:var(--yellow); }
+  .g-opts .strict:has(input:focus-visible) { outline:3px solid var(--cyan); outline-offset:2px; }
   .g-opts .allow { display:grid; grid-template-columns:auto minmax(0,1fr); grid-template-areas:"lbl in" ". hint"; gap:.25rem .7rem; align-items:center; }
   .allow .al-l { grid-area:lbl; }
   .allow .input { grid-area:in; font-family:var(--mono); font-size:.88rem; }
@@ -349,7 +352,7 @@
   .legend span::before { content:""; display:inline-block; width:8px; height:8px; border-radius:2px; margin-right:.3rem; background:var(--k); }
   #feed { list-style:none; margin:0; padding:.3rem 0; overflow-y:auto; flex:1; }
   :is(#feed,#mLog) li { --k:#8c84b5; display:grid; grid-template-columns:auto 1fr; gap:.1rem .55rem; padding:.45rem 1rem .45rem .75rem; border-left:4px solid var(--k); margin:.15rem 0; font-size:.88rem; }
-  :is(#feed,#mLog) li .tag { grid-row:span 2; align-self:start; font-size:.66rem; font-weight:800; letter-spacing:.06em; color:var(--k); padding-top:.2rem; width:4.6em; }
+  :is(#feed,#mLog) li .tag { grid-row:span 2; align-self:start; font-size:.66rem; font-weight:800; letter-spacing:.06em; color:var(--k); padding-top:.2rem; min-width:5.8em; }
   #feed li .h { font-family:var(--mono); font-weight:700; }
   :is(#feed,#mLog) li .tm { color:var(--muted); font-variant-numeric:tabular-nums; }
   :is(#feed,#mLog) li .tx { overflow-wrap:anywhere; }
@@ -1344,6 +1347,7 @@ function buildCard(name) {
   nl.append(nb, "NOTIFY", el("small", null, "on-screen notice when the lock turns on or off"));
   const abl = el("label", "strict"), ab = el("input"); ab.type = "checkbox";
   abl.append(ab, "APP CENTER", el("small", null, "keep Ubuntu Software (snap store, apt) reachable"));
+  for (const l of [sl, nl, abl]) { const d = l.querySelector("small"); d.className = "sr"; l.title = d.textContent; }   // description: tooltip + screen readers
   tg.append(sl, nl, abl);
   const al = el("label", "field allow"), ai = el("input", "input");
   ai.type = "text"; ai.placeholder = "e.g. moodle.lu edulabo.lu"; ai.autocomplete = "off"; ai.spellcheck = false;
