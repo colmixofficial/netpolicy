@@ -234,3 +234,25 @@ def test_jobs_through_the_panel_and_results_survive_a_panel_outage(work, teacher
     assert not a.RESULTS.exists()
     assert teacher.get("/api/jobs").json()[0]["results"][0]["status"] == "ok"
     assert a.step(a.cfg) == 5                                         # nothing offered again
+
+
+def test_notify_only_on_real_change_with_fixed_text(agent, monkeypatch):
+    sent = []
+    monkeypatch.setattr(agent, "notify_users", lambda on: sent.append(on))
+    agent.apply(agent.cfg, {"lock": True, "notify": True})    # off -> on
+    agent.apply(agent.cfg, {"lock": True, "notify": True})    # already on: quiet
+    agent.apply(agent.cfg, {"lock": False, "notify": False})  # off, notify disabled: quiet
+    agent.apply(agent.cfg, {"lock": True, "notify": True})
+    agent.apply(agent.cfg, {"lock": False, "notify": True})   # on -> off
+    assert sent == [True, True, False]
+
+
+def test_notify_users_uses_fixed_text_and_skips_system_users(agent, monkeypatch):
+    calls = []
+    monkeypatch.setattr(agent.glob, "glob", lambda p: ["/run/user/0/bus", "/run/user/%d/bus" % os.getuid()])
+    monkeypatch.setattr(agent.subprocess, "run", lambda cmd, **k: calls.append(cmd))
+    agent.notify_users(True)
+    if os.getuid() >= 1000:
+        assert len(calls) == 1 and calls[0][-1].startswith("Exam mode is ON") and "notify-send" in calls[0]
+    else:
+        assert calls == []

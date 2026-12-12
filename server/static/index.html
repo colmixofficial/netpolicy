@@ -686,18 +686,20 @@ function buildCard(name) {
   const opts = el("div", "g-opts");
   const sl = el("label", "strict"), cb = el("input"); cb.type = "checkbox";
   sl.append(cb, "STRICT ", el("small", null, "(block all other ports too)"));
+  const nl = el("label", "strict"), nb = el("input"); nb.type = "checkbox";
+  nl.append(nb, "NOTIFY ", el("small", null, "(tell users on screen when the lock turns on or off)"));
   const al = el("label", "field allow"), ai = el("input", "input");
   ai.type = "text"; ai.placeholder = "e.g. moodle.lu edulabo.lu"; ai.autocomplete = "off"; ai.spellcheck = false;
   ai.setAttribute("enterkeyhint", "done");
   al.append(el("span", null, "Allowed sites "), el("span", "hint", "space-separated, saves on Enter"), ai);
-  opts.append(sl, al);
+  opts.append(sl, nl, al);
 
   const tiles = el("ul", "tiles"); tiles.setAttribute("aria-label", "Machines in " + name);
   const empty = el("div", "g-empty"); const del = el("button", "btn small danger", "Delete group"); del.type = "button";
   empty.append(el("span", null, "No machines in this group."), del);
   root.append(head, opts, tiles, empty);
 
-  const c = { root, name, count, lock, knob, lb, ls, cb, ai, al, tiles, empty, sig: "" };
+  const c = { root, name, count, lock, knob, lb, ls, cb, nb, ai, al, tiles, empty, sig: "" };
 
   lock.addEventListener("click", async () => {
     const want = lock.getAttribute("aria-pressed") !== "true";
@@ -706,6 +708,7 @@ function buildCard(name) {
     lock.removeAttribute("aria-busy");
   });
   cb.addEventListener("change", () => act(() => api("POST", gpath(name), { strict: cb.checked })));
+  nb.addEventListener("change", () => act(() => api("POST", gpath(name), { notify: nb.checked })));
   const save = async () => {
     const v = ai.value.trim().replace(/\s+/g, " ");
     if (v === ai.dataset.saved) return;
@@ -733,6 +736,7 @@ function setLock(c, on) {
 function updateCard(c, g) {
   if (c.lock.getAttribute("aria-busy") !== "true") setLock(c, g.lock);
   c.cb.checked = g.strict;
+  c.nb.checked = !!g.notify;
   const allow = g.allow_hosts || "";
   if (document.activeElement !== c.ai && c.ai.value === (c.ai.dataset.saved ?? c.ai.value)) c.ai.value = allow;
   c.ai.dataset.saved = allow;

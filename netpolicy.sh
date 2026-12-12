@@ -1021,7 +1021,7 @@ write_agent() {
 Every few seconds: send state, logged-in users and new events to the panel, then
 make the lock match what the panel says. Panel unreachable = change nothing.
 """
-import json, os, pathlib, re, subprocess, sys, time, urllib.error, urllib.request
+import glob, json, os, pathlib, re, subprocess, sys, time, urllib.error, urllib.request
 
 VERSION = "@VERSION@"
 HIDDEN = pathlib.Path(os.environ.get("NETPOLICY_HIDDEN", "/var/lib/.netpolicy"))
@@ -1127,10 +1127,29 @@ def apply(cfg, want):
         cmd = "off"
     else:
         return
+    notify = bool(want.get("notify")) and bool(want.get("lock")) != active   # only when the lock really changes
     r = subprocess.run([BIN, "_apply", cmd], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=180)
     print("apply %s: exit %s %s" % (cmd, r.returncode, (r.stdout + r.stderr)[-300:].replace("\n", " ")), flush=True)
     if r.returncode:
         time.sleep(10)
+    elif notify:
+        notify_users(bool(want.get("lock")))
+
+
+def notify_users(on):
+    """Fixed text, shown to each logged-in desktop user. The panel sends no text."""
+    msg = "Exam mode is ON: internet is blocked." if on else "Exam mode is OFF: internet is open again."
+    for bus in glob.glob("/run/user/[0-9]*/bus"):
+        uid = bus.split("/")[3]
+        if int(uid) < 1000:
+            continue
+        try:
+            subprocess.run(["runuser", "-u", pwd.getpwuid(int(uid)).pw_name, "--", "env",
+                            "DBUS_SESSION_BUS_ADDRESS=unix:path=" + bus, "notify-send", "-u", "critical",
+                            "-a", "Exam mode", "Exam mode", msg],
+                           env=CMD_ENV, capture_output=True, timeout=10)
+        except Exception as e:   # no notify-send, user gone: the lock itself is already right
+            print("notify failed: %s" % e, flush=True)
 
 
 # ---- exam setups: fixed step types, run as root, checked again here (same rules as the panel) ----

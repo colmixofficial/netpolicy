@@ -115,7 +115,7 @@ _db_lock = threading.RLock()
 _conn: Optional[sqlite3.Connection] = None
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS groups(name TEXT PRIMARY KEY, lock INT NOT NULL DEFAULT 0, strict INT NOT NULL DEFAULT 0,
-  allow_hosts TEXT NOT NULL DEFAULT '', lock_since REAL NOT NULL DEFAULT 0, updated REAL NOT NULL DEFAULT 0);
+  allow_hosts TEXT NOT NULL DEFAULT '', notify INT NOT NULL DEFAULT 0, lock_since REAL NOT NULL DEFAULT 0, updated REAL NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS machines(id INTEGER PRIMARY KEY AUTOINCREMENT, hostname TEXT NOT NULL, os TEXT NOT NULL,
   grp TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, created REAL, last_seen REAL DEFAULT 0, state TEXT DEFAULT 'off',
   users TEXT DEFAULT '', ip TEXT DEFAULT '', version TEXT DEFAULT '', UNIQUE(hostname, os));
@@ -140,6 +140,8 @@ def db():
             _conn.row_factory = sqlite3.Row
             _conn.execute("PRAGMA journal_mode=WAL")
             _conn.executescript(SCHEMA)
+            if "notify" not in [r["name"] for r in _conn.execute("PRAGMA table_info(groups)")]:   # database from before notify existed
+                _conn.execute("ALTER TABLE groups ADD COLUMN notify INT NOT NULL DEFAULT 0")
         _conn.execute("BEGIN")
         try:
             yield _conn
@@ -295,12 +297,12 @@ def poll(body: Poll, request: Request):
             if isinstance(r, dict) and isinstance(r.get("job"), int):
                 c.execute("UPDATE job_results SET status=?, log=?, updated=? WHERE job_id=? AND machine_id=? AND status='pending'",
                           ("ok" if r.get("ok") else "failed", _text(r.get("log"), 4000), now, r["job"], m["id"]))
-        g = c.execute("SELECT lock, strict, allow_hosts FROM groups WHERE name=?", (m["grp"],)).fetchone()
+        g = c.execute("SELECT lock, strict, allow_hosts, notify FROM groups WHERE name=?", (m["grp"],)).fetchone()
         jobs = [{"id": j["id"], "mode": j["mode"], "steps": json.loads(j["steps"])} for j in c.execute(
             """SELECT j.id, j.mode, j.steps FROM jobs j JOIN job_results r ON r.job_id=j.id
                WHERE r.machine_id=? AND r.status='pending' AND ?='linux' ORDER BY j.id LIMIT 3""", (m["id"], m["os"]))]
     return {"lock": bool(g and g["lock"]), "strict": bool(g and g["strict"]),
-            "allow_hosts": g["allow_hosts"] if g else "", "poll": 5, "jobs": jobs}
+            "allow_hosts": g["allow_hosts"] if g else "", "notify": bool(g and g["notify"]), "poll": 5, "jobs": jobs}
 
 
 # ---- teacher API -------------------------------------------------------------------
@@ -355,12 +357,13 @@ def overview(after: int = 0):
             c.execute(sql.replace("ORDER BY e.id", "ORDER BY e.id DESC") + " LIMIT 100", (0,)).fetchall()[::-1]
         last = c.execute("SELECT COALESCE(MAX(id),0) n FROM events").fetchone()["n"]
     return {"now": now, "last_id": last, "events": [dict(r) for r in rows],
-            "groups": [{**g, "lock": bool(g["lock"]), "strict": bool(g["strict"]), "machines": by_group[g["name"]]} for g in groups]}
+            "groups": [{**g, "lock": bool(g["lock"]), "strict": bool(g["strict"]), "notify": bool(g["notify"]), "machines": by_group[g["name"]]} for g in groups]}
 
 
 class GroupIn(BaseModel):
     lock: Optional[bool] = None
     strict: Optional[bool] = None
+    notify: Optional[bool] = None
     allow_hosts: Optional[str] = None
 
 
@@ -387,6 +390,8 @@ def group_set(name: str, body: GroupIn):
                       (int(body.lock), now, int(body.lock), name))
         if body.strict is not None:
             c.execute("UPDATE groups SET strict=? WHERE name=?", (int(body.strict), name))
+        if body.notify is not None:
+            c.execute("UPDATE groups SET notify=? WHERE name=?", (int(body.notify), name))
         if allow is not None:
             c.execute("UPDATE groups SET allow_hosts=? WHERE name=?", (allow, name))
         c.execute("UPDATE groups SET updated=? WHERE name=?", (now, name))

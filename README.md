@@ -59,6 +59,7 @@ sudo netpolicy disconnect                                             # back to 
   restarts it). The panel then turns the lock on and off; `sudo netpolicy off` still
   works with the password, but the panel switches it on again if its group is locked.
 - The panel being unreachable never changes the lock: it stays as it is.
+- NOTIFY is a per-group checkbox (default off). When the lock really changes, users on the machine see a short fixed message: `notify-send` on Ubuntu (needs `libnotify-bin`), `msg.exe` on Windows Pro/Education.
 - STRICT and allowed sites are set per group in the panel. Both are checked in the
   panel and again in the script before they are written to a root-sourced file.
 - Windows: set `SERVER`, `KEY`, `GROUP` at the top of `Start-ExamLock.cmd`. The lock

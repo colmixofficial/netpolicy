@@ -161,7 +161,12 @@ function Sync-Panel {
         $state = 'off'; if ($LockOn) { $state = 'on' }
         $r = Send-Panel '/api/agent/poll' @{ state = $state; users = $env:USERNAME; version = 'win-2.0'; events = $batch } $Token
         $script:Pending = @($Pending | Select-Object -Skip $sent)
+        $was = $LockOn
         $script:LockOn = [bool]$r.lock
+        if ($r.notify -and $was -ne $LockOn) {   # fixed text; msg.exe exists on Pro/Education, on Home nothing is shown
+            $note = 'Exam mode is OFF: internet is open again.'; if ($LockOn) { $note = 'Exam mode is ON: browsers are closed.' }
+            try { Start-Process -FilePath 'msg.exe' -ArgumentList @('*', '/TIME:15', $note) -WindowStyle Hidden -ErrorAction SilentlyContinue } catch { }
+        }
     } catch {
         if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 401) { $script:Token = '' }   # removed in the panel: enrol again
     }

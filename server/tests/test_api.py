@@ -91,9 +91,12 @@ def test_events_stored_and_counted(c):
 def test_toggle_settings_reach_agent(c):
     login(c)
     t = enroll(c)["token"]
-    assert poll(c, t).json() == {"lock": False, "strict": False, "allow_hosts": "", "poll": 5, "jobs": []}
+    assert poll(c, t).json() == {"lock": False, "strict": False, "allow_hosts": "", "notify": False, "poll": 5, "jobs": []}
     c.post("/api/groups/313", json={"lock": True, "strict": True, "allow_hosts": "academy.lam.lu"}, headers=J)
-    assert poll(c, t).json() == {"lock": True, "strict": True, "allow_hosts": "academy.lam.lu", "poll": 5, "jobs": []}
+    c.post("/api/groups/313", json={"notify": True}, headers=J)
+    assert poll(c, t).json()["notify"] is True
+    c.post("/api/groups/313", json={"notify": False}, headers=J)
+    assert poll(c, t).json() == {"lock": True, "strict": True, "allow_hosts": "academy.lam.lu", "notify": False, "poll": 5, "jobs": []}
     c.post("/api/groups/all", json={"lock": False}, headers=J)
     assert poll(c, t).json()["lock"] is False
 

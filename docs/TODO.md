@@ -1,50 +1,21 @@
 # TODO
 
-## Ubuntu notification when exam mode is on (switchable)
+## Done
+- Ubuntu notification when the lock turns on or off: per-group `NOTIFY` checkbox in the panel
+  (default off). The root agent sends a fixed-text `notify-send` to every logged-in desktop user
+  (uid >= 1000) only when the lock really changes. Needs `libnotify-bin` (default on Ubuntu desktops);
+  skipped silently if missing. Not yet checked on a real VM.
+- Windows: same `NOTIFY` setting; `ExamLock.ps1` shows a `msg.exe` popup on lock change
+  (works on Windows Pro/Education, shows nothing on Home).
 
-Goal: the student on the VM sees a desktop notification ("Exam mode is on") when the
-lock turns on (and optionally off). The teacher decides per group whether it is shown.
+## Windows: decided (owner, 12.12.)
+No Windows Firewall rules: the school PCs give no access to the firewall. `ExamLock.ps1` stays a
+light script without admin rights, connected to the panel (lock on/off, attempts, notify). It
+closes browsers while the lock is on; it does not block the network.
 
-Plan:
-- Panel: new group setting `notify` (bool, default off), a checkbox on the group card;
-  the poll answer carries it next to `strict` and `allow_hosts`.
-- Agent (root): when the lock changes state and `notify` is on, send the notification to every
-  logged-in graphical user: `runuser -u <user> -- env DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/<uid>/bus
-  notify-send -u critical "Exam mode" "..."` (users from `loginctl list-sessions`, only uid >= 1000).
-  Needs `libnotify-bin` (present on Ubuntu/Mint desktops); skip silently if missing.
-- Text fixed in the script (de/fr/en), no free text from the panel (nothing to inject).
-- Test: unit test with a stub `runuser`; then real check on the VM.
+Not possible there, so not built:
+- Network block and the allowed-sites exception list (`allow_hosts`, `strict`): both need firewall rules.
+- Not bypass-proof: Task Manager or a browser outside the list can still be used.
 
-## Windows: light script, internet blocking only, connected to the panel
-
-Today `windows/ExamLock.ps1` already connects to the panel, needs no admin rights and closes
-browser windows. It does not block the network. A real block needs Windows Firewall rules
-(`netsh advfirewall` outbound block for tcp 80/443 except allowed hosts), which needs admin.
-Options to decide with the teacher:
-1. Keep the browser closer (no admin, easy bypass with Task Manager or a non-listed browser).
-2. One-time admin install (IT) of a small scheduled task running as SYSTEM that polls the panel and
-   adds/removes the firewall rules; student users cannot stop it. Same API as the Linux agent
-   (poll/enroll), no job runner needed.
-Open question: can IT install a SYSTEM task on the LAM PCs? If not, only option 1 is possible.
-
-### Decided direction (owner, 11.12.): block the network like on Ubuntu, with the exceptions field
-
-The Windows lock should block the network (not only close browsers) and honour the group's
-"allowed sites" list from the panel, like `ALLOW_HOSTS` on Linux. Same panel settings
-(`lock`, `strict`, `allow_hosts`), same poll API.
-
-Plan:
-- A SYSTEM scheduled task (one-time admin install by IT) polls the panel and manages Windows
-  Firewall rules (`New-NetFirewallRule`/`netsh advfirewall`, rule group "ExamLock"): block
-  outbound tcp 80/443 (and udp 443 for QUIC) for non-admin users, allow rules for the IPs
-  resolved from `allow_hosts` (re-resolved at each poll; CDN sites may change IPs), keep DNS
-  and the panel host reachable. STRICT = block all other outbound ports except DNS and the
-  local network, like Linux.
-- Lock off or panel unreachable at start: remove the rules / keep the current state (same
-  fail-safe as Linux). Remove the rules again on uninstall.
-- Keep the user-session `ExamLock.ps1` for the warning page and attempt events (a blocked
-  connection cannot show the page by itself): it can send "tried to open" events when
-  browsers start.
-- Limit: firewall rules filter by IP, so allowed sites that share IPs with others (CDNs) leak
-  or break; hostnames cannot be matched. Same limit exists on Linux.
-- Needs from IT: permission to run a SYSTEM task and to change firewall rules on the exam PCs.
+Open idea, only if the teacher wants it: let the script close a browser window when its tab is not on
+an allowed site (needs reading the window title; fragile).
