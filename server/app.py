@@ -114,20 +114,48 @@ def validate_steps(steps):
 _db_lock = threading.RLock()
 _conn: Optional[sqlite3.Connection] = None
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS groups(name TEXT PRIMARY KEY, lock INT NOT NULL DEFAULT 0, strict INT NOT NULL DEFAULT 0,
-  allow_hosts TEXT NOT NULL DEFAULT '', notify INT NOT NULL DEFAULT 0, lock_since REAL NOT NULL DEFAULT 0, updated REAL NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS teachers(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, pw TEXT NOT NULL,
+  enroll_key TEXT NOT NULL, created REAL);
+CREATE TABLE IF NOT EXISTS groups(owner INT NOT NULL DEFAULT 0, name TEXT NOT NULL, lock INT NOT NULL DEFAULT 0, strict INT NOT NULL DEFAULT 0,
+  allow_hosts TEXT NOT NULL DEFAULT '', notify INT NOT NULL DEFAULT 0, lock_since REAL NOT NULL DEFAULT 0, updated REAL NOT NULL DEFAULT 0,
+  PRIMARY KEY(owner, name));
 CREATE TABLE IF NOT EXISTS machines(id INTEGER PRIMARY KEY AUTOINCREMENT, hostname TEXT NOT NULL, os TEXT NOT NULL,
   grp TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, created REAL, last_seen REAL DEFAULT 0, state TEXT DEFAULT 'off',
-  users TEXT DEFAULT '', ip TEXT DEFAULT '', version TEXT DEFAULT '', UNIQUE(hostname, os));
+  users TEXT DEFAULT '', ip TEXT DEFAULT '', version TEXT DEFAULT '', owner INT NOT NULL DEFAULT 0, UNIQUE(hostname, os));
 CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY AUTOINCREMENT, machine_id INT NOT NULL, t REAL NOT NULL,
   kind TEXT NOT NULL, text TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS setups(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, steps TEXT NOT NULL, updated REAL);
+CREATE TABLE IF NOT EXISTS setups(id INTEGER PRIMARY KEY AUTOINCREMENT, owner INT NOT NULL DEFAULT 0, name TEXT NOT NULL, steps TEXT NOT NULL,
+  updated REAL, UNIQUE(owner, name));
 CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY AUTOINCREMENT, setup_name TEXT NOT NULL, grp TEXT NOT NULL,
-  mode TEXT NOT NULL, steps TEXT NOT NULL, created REAL);
+  mode TEXT NOT NULL, steps TEXT NOT NULL, created REAL, owner INT NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS job_results(job_id INT NOT NULL, machine_id INT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
   log TEXT NOT NULL DEFAULT '', updated REAL, PRIMARY KEY(job_id, machine_id));
 CREATE INDEX IF NOT EXISTS events_machine ON events(machine_id, kind, t);
 """
+
+
+def migrate(c):
+    """Old databases: add notify, then owner (0 = admin) to everything; groups and setups are rebuilt for the new keys."""
+    cols = lambda t: [r["name"] for r in c.execute(f"PRAGMA table_info({t})")]
+    if "notify" not in cols("groups"):
+        c.execute("ALTER TABLE groups ADD COLUMN notify INT NOT NULL DEFAULT 0")
+    for t in ("machines", "jobs"):
+        if "owner" not in cols(t):
+            c.execute(f"ALTER TABLE {t} ADD COLUMN owner INT NOT NULL DEFAULT 0")
+    if "owner" not in cols("groups"):
+        c.executescript("""BEGIN; ALTER TABLE groups RENAME TO groups_old;
+          CREATE TABLE groups(owner INT NOT NULL DEFAULT 0, name TEXT NOT NULL, lock INT NOT NULL DEFAULT 0, strict INT NOT NULL DEFAULT 0,
+            allow_hosts TEXT NOT NULL DEFAULT '', notify INT NOT NULL DEFAULT 0, lock_since REAL NOT NULL DEFAULT 0, updated REAL NOT NULL DEFAULT 0,
+            PRIMARY KEY(owner, name));
+          INSERT INTO groups(name, lock, strict, allow_hosts, notify, lock_since, updated)
+            SELECT name, lock, strict, allow_hosts, notify, lock_since, updated FROM groups_old;
+          DROP TABLE groups_old; COMMIT;""")
+    if "owner" not in cols("setups"):
+        c.executescript("""BEGIN; ALTER TABLE setups RENAME TO setups_old;
+          CREATE TABLE setups(id INTEGER PRIMARY KEY AUTOINCREMENT, owner INT NOT NULL DEFAULT 0, name TEXT NOT NULL, steps TEXT NOT NULL,
+            updated REAL, UNIQUE(owner, name));
+          INSERT INTO setups(id, name, steps, updated) SELECT id, name, steps, updated FROM setups_old;
+          DROP TABLE setups_old; COMMIT;""")
 
 
 @contextmanager
@@ -140,8 +168,7 @@ def db():
             _conn.row_factory = sqlite3.Row
             _conn.execute("PRAGMA journal_mode=WAL")
             _conn.executescript(SCHEMA)
-            if "notify" not in [r["name"] for r in _conn.execute("PRAGMA table_info(groups)")]:   # database from before notify existed
-                _conn.execute("ALTER TABLE groups ADD COLUMN notify INT NOT NULL DEFAULT 0")
+            migrate(_conn)
         _conn.execute("BEGIN")
         try:
             yield _conn
@@ -174,28 +201,54 @@ def check_allow(value: str) -> str:
 
 
 # ---- sessions + login throttle -------------------------------------------------
-def sign(expiry: int) -> str:
-    mac = hmac.new(SESSION_SECRET.encode(), str(expiry).encode(), hashlib.sha256).hexdigest()
-    return f"{expiry}.{mac}"
+def sign(expiry: int, uid: int = 0) -> str:   # uid 0 = admin
+    mac = hmac.new(SESSION_SECRET.encode(), f"{expiry}.{uid}".encode(), hashlib.sha256).hexdigest()
+    return f"{expiry}.{uid}.{mac}"
 
 
-def session_ok(cookie: Optional[str]) -> bool:
+def session_uid(cookie: Optional[str]) -> Optional[int]:
     try:
-        expiry, mac = (cookie or "").split(".")
-        return int(expiry) > time.time() and hmac.compare_digest(sign(int(expiry)), f"{expiry}.{mac}")
+        expiry, uid, mac = (cookie or "").split(".")
+        if int(expiry) > time.time() and hmac.compare_digest(sign(int(expiry), int(uid)), f"{expiry}.{uid}.{mac}"):
+            return int(uid)
     except ValueError:
-        return False
+        pass
+    return None
 
 
+def hash_pw(password: str) -> str:
+    salt = secrets.token_bytes(16)
+    return salt.hex() + "$" + hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1).hex()
+
+
+def check_pw(password: str, stored: str) -> bool:
+    salt, _, h = stored.partition("$")
+    return hmac.compare_digest(hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt), n=2**14, r=8, p=1).hex(), h)
+
+
+_DUMMY_PW = hash_pw("x")   # same work for unknown users, so login time does not tell which names exist
 _fails: dict[str, list[float]] = {}   # ip -> [count, blocked_until]
 
 
-def teacher(request: Request):
-    if not session_ok(request.cookies.get("session")):
+def teacher(request: Request) -> int:
+    """Signed-in user id (0 = admin). Everything a teacher can reach is filtered by this id."""
+    uid = session_uid(request.cookies.get("session"))
+    if uid is None:
         bad("login required", 401)
+    if uid:
+        with db() as c:
+            if not c.execute("SELECT 1 FROM teachers WHERE id=?", (uid,)).fetchone():   # deleted: signed out at once
+                bad("login required", 401)
     # JSON-only writes: together with SameSite=Strict this stops cross-site form posts
     if request.method not in ("GET", "HEAD") and not request.headers.get("content-type", "").startswith("application/json"):
         bad("JSON required", 415)
+    return uid
+
+
+def admin(uid: int = Depends(teacher)) -> int:
+    if uid:
+        bad("admin only", 403)
+    return uid
 
 
 # ---- app -----------------------------------------------------------------------
@@ -236,7 +289,15 @@ class Enroll(BaseModel):
 
 @app.post("/api/agent/enroll")
 def enroll(body: Enroll):
-    if not hmac.compare_digest(body.key.encode(), ENROLL_KEY.encode()):
+    owner = None   # who the key belongs to: 0 = admin, else a teacher
+    if hmac.compare_digest(body.key.encode(), ENROLL_KEY.encode()):
+        owner = 0
+    else:
+        with db() as c:
+            for t in c.execute("SELECT id, enroll_key FROM teachers"):
+                if hmac.compare_digest(body.key.encode(), t["enroll_key"].encode()):
+                    owner = t["id"]
+    if owner is None:
         bad("wrong enroll key", 403)
     if not HOST_RE.fullmatch(body.hostname) or body.os not in ("linux", "windows"):
         bad("invalid hostname or os")
@@ -244,10 +305,13 @@ def enroll(body: Enroll):
     token = secrets.token_urlsafe(32)
     now = time.time()
     with db() as c:
-        c.execute("INSERT OR IGNORE INTO groups(name, updated) VALUES(?, ?)", (group, now))
-        c.execute("""INSERT INTO machines(hostname, os, grp, token_hash, created) VALUES(?,?,?,?,?)
+        old = c.execute("SELECT owner FROM machines WHERE hostname=? AND os=?", (body.hostname, body.os)).fetchone()
+        if old and old["owner"] != owner:   # a machine name belongs to one teacher: no taking over another's machine
+            bad("this machine name is already used by another account", 409)
+        c.execute("INSERT OR IGNORE INTO groups(owner, name, updated) VALUES(?, ?, ?)", (owner, group, now))
+        c.execute("""INSERT INTO machines(hostname, os, grp, token_hash, created, owner) VALUES(?,?,?,?,?,?)
                      ON CONFLICT(hostname, os) DO UPDATE SET token_hash=excluded.token_hash, grp=excluded.grp, created=excluded.created""",
-                  (body.hostname, body.os, group, sha(token), now))
+                  (body.hostname, body.os, group, sha(token), now, owner))
         mid = c.execute("SELECT id FROM machines WHERE hostname=? AND os=?", (body.hostname, body.os)).fetchone()["id"]
     return {"id": mid, "token": token}
 
@@ -276,7 +340,7 @@ def poll(body: Poll, request: Request):
     if not isinstance(events, list):
         events = []
     with db() as c:
-        m = c.execute("SELECT id, grp, os FROM machines WHERE token_hash=?", (sha(token),)).fetchone() if token else None
+        m = c.execute("SELECT id, grp, os, owner FROM machines WHERE token_hash=?", (sha(token),)).fetchone() if token else None
         if not m:
             bad("unknown token", 401)
         ip = request.client.host if request.client else ""
@@ -297,7 +361,7 @@ def poll(body: Poll, request: Request):
             if isinstance(r, dict) and isinstance(r.get("job"), int):
                 c.execute("UPDATE job_results SET status=?, log=?, updated=? WHERE job_id=? AND machine_id=? AND status='pending'",
                           ("ok" if r.get("ok") else "failed", _text(r.get("log"), 4000), now, r["job"], m["id"]))
-        g = c.execute("SELECT lock, strict, allow_hosts, notify FROM groups WHERE name=?", (m["grp"],)).fetchone()
+        g = c.execute("SELECT lock, strict, allow_hosts, notify FROM groups WHERE name=? AND owner=?", (m["grp"], m["owner"])).fetchone()
         jobs = [{"id": j["id"], "mode": j["mode"], "steps": json.loads(j["steps"])} for j in c.execute(
             """SELECT j.id, j.mode, j.steps FROM jobs j JOIN job_results r ON r.job_id=j.id
                WHERE r.machine_id=? AND r.status='pending' AND ?='linux' ORDER BY j.id LIMIT 3""", (m["id"], m["os"]))]
@@ -308,6 +372,7 @@ def poll(body: Poll, request: Request):
 # ---- teacher API -------------------------------------------------------------------
 class Login(BaseModel):
     password: str
+    user: str = ""   # empty or "admin": the admin password; else a teacher name
 
 
 @app.post("/api/login")
@@ -316,12 +381,21 @@ def login(body: Login, request: Request, response: Response):
     count, until = _fails.get(ip, [0, 0.0])
     if until > time.time():
         bad("too many attempts, wait a minute", 429)
-    if not hmac.compare_digest(body.password.encode(), ADMIN_PASSWORD.encode()):
+    user, uid = body.user.strip().lower(), None
+    if user in ("", "admin"):
+        if hmac.compare_digest(body.password.encode(), ADMIN_PASSWORD.encode()):
+            uid = 0
+    else:
+        with db() as c:
+            t = c.execute("SELECT id, pw FROM teachers WHERE name=?", (user,)).fetchone()
+        if check_pw(body.password, t["pw"] if t else _DUMMY_PW) and t:
+            uid = t["id"]
+    if uid is None:
         count += 1
         _fails[ip] = [0, time.time() + 60] if count >= 5 else [count, 0.0]
-        bad("wrong password", 401)
+        bad("wrong name or password", 401)
     _fails.pop(ip, None)
-    response.set_cookie("session", sign(int(time.time()) + SESSION_SECS), max_age=SESSION_SECS,
+    response.set_cookie("session", sign(int(time.time()) + SESSION_SECS, uid), max_age=SESSION_SECS,
                         httponly=True, secure=True, samesite="strict")
     return {"ok": True}
 
@@ -332,30 +406,106 @@ def logout(response: Response):
     return {"ok": True}
 
 
-@app.get("/api/enroll-key", dependencies=[Depends(teacher)])
-def enroll_key():
-    return {"enroll_key": ENROLL_KEY}
+@app.get("/api/me")
+def me(uid: int = Depends(teacher)):
+    if not uid:
+        return {"name": "admin", "admin": True}
+    with db() as c:
+        return {"name": c.execute("SELECT name FROM teachers WHERE id=?", (uid,)).fetchone()["name"], "admin": False}
 
 
-@app.get("/api/overview", dependencies=[Depends(teacher)])
-def overview(after: int = 0):
+@app.get("/api/enroll-key")
+def enroll_key(uid: int = Depends(teacher)):
+    if not uid:
+        return {"enroll_key": ENROLL_KEY}
+    with db() as c:
+        return {"enroll_key": c.execute("SELECT enroll_key FROM teachers WHERE id=?", (uid,)).fetchone()["enroll_key"]}
+
+
+# ---- accounts (admin only) --------------------------------------------------------
+TEACHER_RE = re.compile(r"[a-z0-9_.-]{2,32}")
+
+
+def check_password(p: str) -> str:
+    if not isinstance(p, str) or not 8 <= len(p) <= 200:
+        bad("password: 8 to 200 characters")
+    return p
+
+
+class TeacherIn(BaseModel):
+    name: str
+    password: str
+
+
+class PasswordIn(BaseModel):
+    password: str
+
+
+@app.get("/api/teachers", dependencies=[Depends(admin)])
+def teachers_list():
+    with db() as c:
+        return [{"id": t["id"], "name": t["name"], "created": t["created"], "machines": t["n"]} for t in c.execute(
+            """SELECT t.id, t.name, t.created, (SELECT COUNT(*) FROM machines m WHERE m.owner=t.id) n
+               FROM teachers t ORDER BY t.name""")]
+
+
+@app.post("/api/teachers", dependencies=[Depends(admin)])
+def teacher_add(body: TeacherIn):
+    name = body.name.strip().lower()
+    if not TEACHER_RE.fullmatch(name) or name == "admin":
+        bad("name: 2 to 32 of a-z 0-9 _ . -  (not \"admin\")")
+    pw = hash_pw(check_password(body.password))
+    with db() as c:
+        try:
+            tid = c.execute("INSERT INTO teachers(name, pw, enroll_key, created) VALUES(?,?,?,?)",
+                            (name, pw, secrets.token_urlsafe(18), time.time())).lastrowid
+        except sqlite3.IntegrityError:
+            bad("this name exists", 409)
+    return {"id": tid}
+
+
+@app.post("/api/teachers/{tid}/password", dependencies=[Depends(admin)])
+def teacher_password(tid: int, body: PasswordIn):
+    with db() as c:
+        if not c.execute("UPDATE teachers SET pw=? WHERE id=?", (hash_pw(check_password(body.password)), tid)).rowcount:
+            bad("no such teacher", 404)
+    return {"ok": True}
+
+
+@app.delete("/api/teachers/{tid}", dependencies=[Depends(admin)])
+def teacher_delete(tid: int):
+    """Removes the account and everything it owns. Their machines keep running their last state but no longer report."""
+    with db() as c:
+        c.execute("DELETE FROM events WHERE machine_id IN (SELECT id FROM machines WHERE owner=?)", (tid,))
+        c.execute("DELETE FROM job_results WHERE machine_id IN (SELECT id FROM machines WHERE owner=?)", (tid,))
+        c.execute("DELETE FROM job_results WHERE job_id IN (SELECT id FROM jobs WHERE owner=?)", (tid,))
+        for t in ("machines", "jobs", "groups", "setups"):
+            c.execute(f"DELETE FROM {t} WHERE owner=?", (tid,))
+        c.execute("DELETE FROM teachers WHERE id=?", (tid,))
+    return {"ok": True}
+
+
+# ---- teacher API: every query below is filtered by the signed-in owner ------------
+@app.get("/api/overview")
+def overview(after: int = 0, uid: int = Depends(teacher)):
     now = time.time()
     with db() as c:
-        groups = [dict(r) for r in c.execute("SELECT * FROM groups ORDER BY name COLLATE NOCASE")]
+        groups = [dict(r) for r in c.execute("SELECT * FROM groups WHERE owner=? ORDER BY name COLLATE NOCASE", (uid,))]
         counts = {r["machine_id"]: r["n"] for r in c.execute(
             """SELECT e.machine_id, COUNT(*) n FROM events e JOIN machines m ON m.id=e.machine_id
-               JOIN groups g ON g.name=m.grp WHERE e.kind='attempt' AND e.t>=g.lock_since GROUP BY e.machine_id""")}
+               JOIN groups g ON g.name=m.grp AND g.owner=m.owner
+               WHERE m.owner=? AND e.kind='attempt' AND e.t>=g.lock_since GROUP BY e.machine_id""", (uid,))}
         by_group: dict[str, list] = {g["name"]: [] for g in groups}
-        for m in c.execute("SELECT * FROM machines ORDER BY hostname COLLATE NOCASE"):
+        for m in c.execute("SELECT * FROM machines WHERE owner=? ORDER BY hostname COLLATE NOCASE", (uid,)):
             by_group.setdefault(m["grp"], []).append({
                 "id": m["id"], "hostname": m["hostname"], "os": m["os"], "online": now - (m["last_seen"] or 0) < ONLINE_SECS,
                 "state": m["state"], "users": m["users"], "ip": m["ip"], "version": m["version"],
                 "last_seen": m["last_seen"], "attempts": counts.get(m["id"], 0)})
         sql = """SELECT e.id, e.t, e.kind, e.text, e.machine_id, m.hostname, m.grp AS grp FROM events e
-                 JOIN machines m ON m.id=e.machine_id WHERE e.id>? ORDER BY e.id"""
-        rows = c.execute(sql + " LIMIT 200", (after,)).fetchall() if after else \
-            c.execute(sql.replace("ORDER BY e.id", "ORDER BY e.id DESC") + " LIMIT 100", (0,)).fetchall()[::-1]
-        last = c.execute("SELECT COALESCE(MAX(id),0) n FROM events").fetchone()["n"]
+                 JOIN machines m ON m.id=e.machine_id WHERE m.owner=? AND e.id>? ORDER BY e.id"""
+        rows = c.execute(sql + " LIMIT 200", (uid, after)).fetchall() if after else \
+            c.execute(sql.replace("ORDER BY e.id", "ORDER BY e.id DESC") + " LIMIT 100", (uid, 0)).fetchall()[::-1]
+        last = c.execute("SELECT COALESCE(MAX(e.id),0) n FROM events e JOIN machines m ON m.id=e.machine_id WHERE m.owner=?", (uid,)).fetchone()["n"]
     return {"now": now, "last_id": last, "events": [dict(r) for r in rows],
             "groups": [{**g, "lock": bool(g["lock"]), "strict": bool(g["strict"]), "notify": bool(g["notify"]), "machines": by_group[g["name"]]} for g in groups]}
 
@@ -367,43 +517,43 @@ class GroupIn(BaseModel):
     allow_hosts: Optional[str] = None
 
 
-@app.post("/api/groups/all", dependencies=[Depends(teacher)])
-def groups_all(body: GroupIn):
+@app.post("/api/groups/all")
+def groups_all(body: GroupIn, uid: int = Depends(teacher)):
     if body.lock is None:
         bad("lock required")
     now = time.time()
     with db() as c:
-        c.execute("UPDATE groups SET lock_since=CASE WHEN ?=1 AND lock=0 THEN ? ELSE lock_since END, lock=?, updated=?",
-                  (int(body.lock), now, int(body.lock), now))
+        c.execute("UPDATE groups SET lock_since=CASE WHEN ?=1 AND lock=0 THEN ? ELSE lock_since END, lock=?, updated=? WHERE owner=?",
+                  (int(body.lock), now, int(body.lock), now, uid))
     return {"ok": True}
 
 
-@app.post("/api/groups/{name}", dependencies=[Depends(teacher)])
-def group_set(name: str, body: GroupIn):
+@app.post("/api/groups/{name}")
+def group_set(name: str, body: GroupIn, uid: int = Depends(teacher)):
     name = check_group(name)
     allow = check_allow(body.allow_hosts) if body.allow_hosts is not None else None
     now = time.time()
     with db() as c:
-        c.execute("INSERT OR IGNORE INTO groups(name, updated) VALUES(?, ?)", (name, now))
+        c.execute("INSERT OR IGNORE INTO groups(owner, name, updated) VALUES(?, ?, ?)", (uid, name, now))
         if body.lock is not None:
-            c.execute("UPDATE groups SET lock_since=CASE WHEN ?=1 THEN ? ELSE lock_since END, lock=? WHERE name=?",
-                      (int(body.lock), now, int(body.lock), name))
+            c.execute("UPDATE groups SET lock_since=CASE WHEN ?=1 THEN ? ELSE lock_since END, lock=? WHERE name=? AND owner=?",
+                      (int(body.lock), now, int(body.lock), name, uid))
         if body.strict is not None:
-            c.execute("UPDATE groups SET strict=? WHERE name=?", (int(body.strict), name))
+            c.execute("UPDATE groups SET strict=? WHERE name=? AND owner=?", (int(body.strict), name, uid))
         if body.notify is not None:
-            c.execute("UPDATE groups SET notify=? WHERE name=?", (int(body.notify), name))
+            c.execute("UPDATE groups SET notify=? WHERE name=? AND owner=?", (int(body.notify), name, uid))
         if allow is not None:
-            c.execute("UPDATE groups SET allow_hosts=? WHERE name=?", (allow, name))
-        c.execute("UPDATE groups SET updated=? WHERE name=?", (now, name))
+            c.execute("UPDATE groups SET allow_hosts=? WHERE name=? AND owner=?", (allow, name, uid))
+        c.execute("UPDATE groups SET updated=? WHERE name=? AND owner=?", (now, name, uid))
     return {"ok": True}
 
 
-@app.delete("/api/groups/{name}", dependencies=[Depends(teacher)])
-def group_delete(name: str):
+@app.delete("/api/groups/{name}")
+def group_delete(name: str, uid: int = Depends(teacher)):
     with db() as c:
-        if c.execute("SELECT 1 FROM machines WHERE grp=?", (name,)).fetchone():
+        if c.execute("SELECT 1 FROM machines WHERE grp=? AND owner=?", (name, uid)).fetchone():
             bad("group is not empty", 409)
-        c.execute("DELETE FROM groups WHERE name=?", (name,))
+        c.execute("DELETE FROM groups WHERE name=? AND owner=?", (name, uid))
     return {"ok": True}
 
 
@@ -411,33 +561,35 @@ class MoveIn(BaseModel):
     group: str
 
 
-@app.post("/api/machines/{mid}", dependencies=[Depends(teacher)])
-def machine_move(mid: int, body: MoveIn):
+@app.post("/api/machines/{mid}")
+def machine_move(mid: int, body: MoveIn, uid: int = Depends(teacher)):
     group = check_group(body.group)
     with db() as c:
-        c.execute("INSERT OR IGNORE INTO groups(name, updated) VALUES(?, ?)", (group, time.time()))
-        if not c.execute("UPDATE machines SET grp=? WHERE id=?", (group, mid)).rowcount:
+        if not c.execute("SELECT 1 FROM machines WHERE id=? AND owner=?", (mid, uid)).fetchone():
             bad("no such machine", 404)
+        c.execute("INSERT OR IGNORE INTO groups(owner, name, updated) VALUES(?, ?, ?)", (uid, group, time.time()))
+        c.execute("UPDATE machines SET grp=? WHERE id=? AND owner=?", (group, mid, uid))
     return {"ok": True}
 
 
-@app.delete("/api/machines/{mid}", dependencies=[Depends(teacher)])
-def machine_delete(mid: int):
+@app.delete("/api/machines/{mid}")
+def machine_delete(mid: int, uid: int = Depends(teacher)):
     with db() as c:
-        c.execute("DELETE FROM events WHERE machine_id=?", (mid,))
-        c.execute("DELETE FROM job_results WHERE machine_id=?", (mid,))
-        c.execute("DELETE FROM machines WHERE id=?", (mid,))
+        if c.execute("SELECT 1 FROM machines WHERE id=? AND owner=?", (mid, uid)).fetchone():
+            c.execute("DELETE FROM events WHERE machine_id=?", (mid,))
+            c.execute("DELETE FROM job_results WHERE machine_id=?", (mid,))
+            c.execute("DELETE FROM machines WHERE id=?", (mid,))
     return {"ok": True}
 
 
-@app.get("/api/events.csv", dependencies=[Depends(teacher)])
-def events_csv():
+@app.get("/api/events.csv")
+def events_csv(uid: int = Depends(teacher)):
     out = io.StringIO()
     w = csv.writer(out)
     w.writerow(["time", "group", "machine", "kind", "text"])
     with db() as c:
         for r in c.execute("""SELECT e.t, m.grp, m.hostname, e.kind, e.text FROM events e
-                              JOIN machines m ON m.id=e.machine_id ORDER BY e.id"""):
+                              JOIN machines m ON m.id=e.machine_id WHERE m.owner=? ORDER BY e.id""", (uid,)):
             text = r["text"]
             if text[:1] in ("=", "+", "-", "@", "\t", "\r"):   # no spreadsheet formulas
                 text = "'" + text
@@ -450,13 +602,13 @@ class ClearIn(BaseModel):
     group: Optional[str] = None
 
 
-@app.post("/api/events/clear", dependencies=[Depends(teacher)])
-def events_clear(body: ClearIn):
+@app.post("/api/events/clear")
+def events_clear(body: ClearIn, uid: int = Depends(teacher)):
     with db() as c:
         if body.group:
-            c.execute("DELETE FROM events WHERE machine_id IN (SELECT id FROM machines WHERE grp=?)", (body.group,))
+            c.execute("DELETE FROM events WHERE machine_id IN (SELECT id FROM machines WHERE grp=? AND owner=?)", (body.group, uid))
         else:
-            c.execute("DELETE FROM events")
+            c.execute("DELETE FROM events WHERE machine_id IN (SELECT id FROM machines WHERE owner=?)", (uid,))
     return {"ok": True}
 
 
@@ -466,15 +618,15 @@ class SetupIn(BaseModel):
     steps: Any
 
 
-@app.get("/api/setups", dependencies=[Depends(teacher)])
-def setups_list():
+@app.get("/api/setups")
+def setups_list(uid: int = Depends(teacher)):
     with db() as c:
         return [{"id": r["id"], "name": r["name"], "steps": json.loads(r["steps"]), "updated": r["updated"]}
-                for r in c.execute("SELECT * FROM setups ORDER BY name COLLATE NOCASE")]
+                for r in c.execute("SELECT * FROM setups WHERE owner=? ORDER BY name COLLATE NOCASE", (uid,))]
 
 
-@app.post("/api/setups", dependencies=[Depends(teacher)])
-def setup_save(body: SetupIn, id: Optional[int] = None):
+@app.post("/api/setups")
+def setup_save(body: SetupIn, id: Optional[int] = None, uid: int = Depends(teacher)):
     name = body.name.strip()
     if not 1 <= len(name) <= 60:
         bad("name: 1 to 60 characters")
@@ -482,19 +634,39 @@ def setup_save(body: SetupIn, id: Optional[int] = None):
     with db() as c:
         try:
             if id:
-                if not c.execute("UPDATE setups SET name=?, steps=?, updated=? WHERE id=?", (name, steps, time.time(), id)).rowcount:
+                if not c.execute("UPDATE setups SET name=?, steps=?, updated=? WHERE id=? AND owner=?", (name, steps, time.time(), id, uid)).rowcount:
                     bad("no such setup", 404)
             else:
-                id = c.execute("INSERT INTO setups(name, steps, updated) VALUES(?,?,?)", (name, steps, time.time())).lastrowid
+                id = c.execute("INSERT INTO setups(owner, name, steps, updated) VALUES(?,?,?,?)", (uid, name, steps, time.time())).lastrowid
         except sqlite3.IntegrityError:
             bad("a setup with this name exists", 409)
     return {"id": id}
 
 
-@app.delete("/api/setups/{sid}", dependencies=[Depends(teacher)])
-def setup_delete(sid: int):
+@app.post("/api/setups/validate", dependencies=[Depends(teacher)])
+def setup_validate(body: SetupIn):
+    """Import check: every step error at once ("step N: ..."), with the same rules as save. Saves nothing."""
+    steps, errors = body.steps, []
+    if not isinstance(steps, list) or not steps or len(steps) > MAX_STEPS:
+        errors.append(f"1 to {MAX_STEPS} steps required")
+    else:
+        for i, st in enumerate(steps, 1):
+            try:
+                validate_step(st)
+            except ValueError as e:
+                errors.append(f"step {i}: {e}")
+    if not errors:
+        try:
+            validate_steps(steps)
+        except HTTPException as e:
+            errors.append(e.detail)
+    return {"errors": errors}
+
+
+@app.delete("/api/setups/{sid}")
+def setup_delete(sid: int, uid: int = Depends(teacher)):
     with db() as c:
-        c.execute("DELETE FROM setups WHERE id=?", (sid,))
+        c.execute("DELETE FROM setups WHERE id=? AND owner=?", (sid, uid))
     return {"ok": True}
 
 
@@ -503,28 +675,28 @@ class RunIn(BaseModel):
     mode: str = "apply"   # apply | reset (removes what the setup creates)
 
 
-@app.post("/api/setups/{sid}/run", dependencies=[Depends(teacher)])
-def setup_run(sid: int, body: RunIn):
+@app.post("/api/setups/{sid}/run")
+def setup_run(sid: int, body: RunIn, uid: int = Depends(teacher)):
     if body.mode not in ("apply", "reset"):
         bad("mode must be apply or reset")
     with db() as c:
-        st = c.execute("SELECT name, steps FROM setups WHERE id=?", (sid,)).fetchone()
+        st = c.execute("SELECT name, steps FROM setups WHERE id=? AND owner=?", (sid, uid)).fetchone()
         if not st:
             bad("no such setup", 404)
-        ms = c.execute("SELECT id FROM machines WHERE grp=? AND os='linux'", (body.group,)).fetchall()
+        ms = c.execute("SELECT id FROM machines WHERE grp=? AND os='linux' AND owner=?", (body.group, uid)).fetchall()
         if not ms:
             bad("no Linux machines in this group", 409)
-        jid = c.execute("INSERT INTO jobs(setup_name, grp, mode, steps, created) VALUES(?,?,?,?,?)",
-                        (st["name"], body.group, body.mode, st["steps"], time.time())).lastrowid
+        jid = c.execute("INSERT INTO jobs(setup_name, grp, mode, steps, created, owner) VALUES(?,?,?,?,?,?)",
+                        (st["name"], body.group, body.mode, st["steps"], time.time(), uid)).lastrowid
         c.executemany("INSERT INTO job_results(job_id, machine_id) VALUES(?,?)", [(jid, m["id"]) for m in ms])
     return {"job": jid, "machines": len(ms)}
 
 
-@app.get("/api/jobs", dependencies=[Depends(teacher)])
-def jobs_list():
+@app.get("/api/jobs")
+def jobs_list(uid: int = Depends(teacher)):
     with db() as c:
         out = []
-        for j in c.execute("SELECT id, setup_name, grp, mode, created FROM jobs ORDER BY id DESC LIMIT 15"):
+        for j in c.execute("SELECT id, setup_name, grp, mode, created FROM jobs WHERE owner=? ORDER BY id DESC LIMIT 15", (uid,)):
             res = c.execute("""SELECT r.machine_id, m.hostname, r.status, r.log FROM job_results r
                                LEFT JOIN machines m ON m.id=r.machine_id WHERE r.job_id=? ORDER BY m.hostname""", (j["id"],))
             out.append({**dict(j), "results": [dict(r) for r in res]})

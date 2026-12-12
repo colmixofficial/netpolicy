@@ -12,7 +12,7 @@ J = {"content-type": "application/json"}
 @pytest.fixture()
 def c():
     with panel.db() as d:
-        for t in ("events", "machines", "groups", "setups", "jobs", "job_results"):
+        for t in ("events", "machines", "groups", "setups", "jobs", "job_results", "teachers"):
             d.execute(f"DELETE FROM {t}")
     panel._fails.clear()
     return TestClient(panel.app, base_url="https://testserver")
@@ -178,6 +178,23 @@ def test_setup_validation(c):
     assert c.post("/api/setups", json={"name": "x", "steps": []}, headers=J).status_code == 400
     assert c.post("/api/setups", json={"name": "x", "steps": [GOOD[0], BAD_STEPS[0]]}, headers=J).json()["detail"].startswith("step 2")
     assert c.post("/api/setups", json={"name": "ok", "steps": GOOD}, headers=J).status_code == 200
+
+
+def test_setup_validate_lists_every_error(c):
+    assert c.post("/api/setups/validate", json={"name": "", "steps": GOOD}, headers=J).status_code == 401
+    login(c)
+    v = lambda steps: c.post("/api/setups/validate", json={"name": "", "steps": steps}, headers=J).json()["errors"]
+    assert v(GOOD) == []
+    assert v([BAD_STEPS[0], GOOD[0], BAD_STEPS[1]]) == [f"step 1: {_err(BAD_STEPS[0])}", f"step 3: {_err(BAD_STEPS[1])}"]
+    assert v([]) == ["1 to 100 steps required"] and v("x") == ["1 to 100 steps required"]
+    assert c.get("/api/setups").json() == []                    # nothing saved
+
+
+def _err(st):
+    try:
+        panel.validate_step(st)
+    except ValueError as e:
+        return str(e)
 
 
 def test_setup_job_flow(c):

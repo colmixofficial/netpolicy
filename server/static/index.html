@@ -124,13 +124,26 @@
   .lock[aria-pressed="false"] .knob { color:var(--dark); }
   .lock[aria-busy="true"] { opacity:.7; cursor:progress; }
 
-  .g-opts { display:flex; flex-wrap:wrap; align-items:flex-end; gap:.6rem 1rem; padding:.3rem 1rem .8rem; }
   .strict { display:flex; align-items:center; gap:.45rem; font-weight:600; font-size:.92rem; min-height:40px; cursor:pointer; }
   .strict input { width:20px; height:20px; accent-color:var(--yellow); }
   .strict small { color:var(--muted); font-weight:400; }
-  .allow { flex:1 1 260px; }
-  .allow .input { font-family:var(--mono); font-size:.88rem; }
-  .allow .hint { font-weight:400; color:var(--muted); font-size:.8rem; }
+  /* options row: toggles on the left, allowed sites fills the rest; stacks when the card is narrow */
+  .group { container-type:inline-size; }
+  .g-opts {
+    display:grid; grid-template-columns:max-content minmax(0,1fr); align-items:center; gap:.6rem 1.6rem;
+    margin:.2rem 1rem .9rem; padding:.65rem .85rem; background:#1c0b40; border:1px solid var(--line); border-radius:8px;
+  }
+  .g-toggles { display:grid; gap:.3rem; }
+  .g-opts .strict { display:grid; grid-template-columns:20px auto; column-gap:.55rem; min-height:32px; line-height:1.2; }
+  .g-opts .strict small { grid-column:2; font-size:.78rem; }
+  .g-opts .allow { display:grid; grid-template-columns:auto minmax(0,1fr); grid-template-areas:"lbl in" ". hint"; gap:.25rem .7rem; align-items:center; }
+  .allow .al-l { grid-area:lbl; }
+  .allow .input { grid-area:in; font-family:var(--mono); font-size:.88rem; }
+  .allow .hint { grid-area:hint; font-weight:400; color:var(--muted); font-size:.78rem; }
+  @container (max-width:600px) {
+    .g-opts { grid-template-columns:minmax(0,1fr); }
+    .g-opts .allow { grid-template-columns:minmax(0,1fr); grid-template-areas:"lbl" "in" "hint"; }
+  }
   .allow.saved .input { border-color:var(--green); }
   .allow.bad .input { border-color:var(--red); }
 
@@ -221,6 +234,23 @@
   .d-move .field { flex:1 1 180px; }
   .d-foot { display:flex; justify-content:space-between; gap:.5rem; flex-wrap:wrap; border-top:1px solid var(--line); padding-top:.8rem; }
 
+  /* teachers dialog (admin) */
+  .who { align-self:center; font-family:var(--mono); font-size:.87rem; color:var(--muted); padding:0 .2rem; overflow-wrap:anywhere; }
+  .who b { color:var(--ink); }
+  dialog.wide { width:min(600px,calc(100% - 1.5rem)); }
+  .t-note { margin:0; color:var(--muted); font-size:.88rem; }
+  .t-msg { margin:0; min-height:1.3em; font-size:.88rem; font-weight:600; color:var(--yellow); }
+  #tList { list-style:none; margin:0; padding:0; display:grid; gap:.4rem; max-height:45vh; overflow:auto; }
+  #tList li { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem .6rem; padding:.45rem .6rem; border:1px solid var(--line); border-radius:8px; background:#1e0d42; }
+  .t-name { flex:1 1 120px; font-family:var(--mono); font-weight:700; overflow-wrap:anywhere; }
+  .t-meta { color:var(--muted); font-size:.82rem; font-variant-numeric:tabular-nums; }
+  .t-pw { flex:1 1 100%; display:flex; flex-wrap:wrap; gap:.4rem; }
+  .t-pw .input { flex:1 1 160px; }
+  #tAdd { display:grid; gap:.5rem; border-top:1px solid var(--line); padding-top:.8rem; }
+  #tAdd h3 { margin:0; font-size:.78rem; letter-spacing:.1em; text-transform:uppercase; color:var(--muted); }
+  .t-row { display:flex; flex-wrap:wrap; gap:.4rem; align-items:flex-end; }
+  .t-row .field { flex:1 1 150px; }
+
   /* exam setups */
   #setups { max-width:1500px; margin:1rem auto 0; padding:0 1rem; scroll-margin-top:100px; }
   .su-in { background:var(--panel); border:2px solid var(--yellow); border-radius:var(--r); overflow:hidden; box-shadow:6px 6px 0 #0008; }
@@ -240,7 +270,9 @@
   .su-item[aria-current="true"] { border-color:var(--yellow); box-shadow:inset 5px 0 0 var(--yellow); padding-left:.9rem; }
   .su-item b { overflow-wrap:anywhere; }
   .su-item small { color:var(--muted); font-variant-numeric:tabular-nums; }
-  .su-presets { display:flex; flex-wrap:wrap; gap:.35rem; }
+  .su-tpl { list-style:none; margin:0; padding:0; display:grid; gap:.35rem; }
+  .su-item.tpl { border-style:dashed; }
+  .su-item.tpl small { line-height:1.3; }
   .su-rules summary { cursor:pointer; font-weight:700; font-size:.9rem; }
   .su-rules ul { margin:.4rem 0 0; padding-left:1.1rem; font-size:.82rem; color:var(--muted); display:grid; gap:.25rem; }
   .su-rules code, .job-note code { color:var(--ink); }
@@ -315,9 +347,110 @@
   .job-log p { margin:0; font-size:.82rem; color:var(--muted); font-weight:600; }
   .job-log pre { margin:0; max-height:280px; overflow:auto; padding:.6rem .7rem; background:var(--dark); border:1px solid var(--line); border-radius:8px; font-size:.8rem; line-height:1.5; white-space:pre-wrap; overflow-wrap:anywhere; }
   .job-note { margin:0; font-size:.84rem; color:var(--yellow); }
+
+  /* editor views */
+  .su-views { display:flex; flex-wrap:wrap; align-items:center; gap:.35rem; }
+  .vbtn { min-height:36px; padding:.25em .85em; border-radius:8px; border:2px solid var(--line2); background:transparent; font-weight:700; font-size:.9rem; cursor:pointer; }
+  .vbtn:hover { border-color:var(--muted); }
+  .vbtn[aria-pressed="true"] { background:var(--yellow); border-color:var(--yellow); color:var(--dark); }
+  .su-count { margin-left:auto; color:var(--muted); font-size:.85rem; font-weight:600; font-variant-numeric:tabular-nums; }
+  .su-count.dirty { color:#ffb3c1; }
+  .su-list { display:grid; gap:.7rem; }
+  .su-listbar { display:flex; flex-wrap:wrap; gap:.5rem 1rem; align-items:center; justify-content:space-between; }
+  .su-listbar .su-none { flex:1 1 300px; }
+
+  /* explorer */
+  .ex { display:grid; grid-template-columns:minmax(240px,330px) minmax(0,1fr); min-height:380px; border:2px solid var(--line2); border-radius:8px; overflow:hidden; background:#150731; }
+  .ex-nav { background:#1c0b40; border-right:2px solid var(--line); padding:.35rem 0 .7rem; max-height:620px; overflow:auto; }
+  .ex-sec + .ex-sec { border-top:1px solid var(--line); margin-top:.35rem; padding-top:.35rem; }
+  .ex-sh { display:flex; flex-wrap:wrap; align-items:center; gap:.3rem; padding:.3rem .55rem .25rem .8rem; }
+  .ex-sh h4 { margin:0 auto 0 0; font-size:.72rem; letter-spacing:.1em; text-transform:uppercase; color:var(--muted); }
+  .s-rm h4 { color:#ff9a9a; }
+  .s-bad h4 { color:#ffb3c1; }
+  .mini { min-height:28px; padding:0 .5rem; border-radius:6px; border:1px solid var(--line2); background:var(--panel2); font-size:.78rem; font-weight:700; cursor:pointer; white-space:nowrap; }
+  .mini:hover { border-color:var(--yellow); color:var(--yellow); }
+  .mini.rm:hover { border-color:#ff6b6b; color:#ffd0d0; }
+  .ex-none { margin:0; padding:.1rem .8rem .2rem 2.3rem; color:#9d94c7; font-size:.8rem; }
+  .ex-list, .ex-list ul { list-style:none; margin:0; padding:0; }
+  .ex-list { padding:0 .35rem; }
+  .ex-list ul { margin-left:.95rem; border-left:1px dashed var(--line2); padding-left:.15rem; }
+  .tr { display:flex; align-items:center; border-radius:6px; }
+  .tr.drop { background:#ffd60a22; box-shadow:inset 0 0 0 2px var(--yellow); }
+  .tr.dragging { opacity:.45; }
+  .chev, .chev-sp { width:22px; height:30px; flex:none; }
+  .chev { display:grid; place-items:center; padding:0; border:0; border-radius:5px; background:none; color:var(--muted); cursor:pointer; }
+  .chev:hover { color:var(--yellow); }
+  .chev::before { content:""; border-style:solid; border-width:5px 0 5px 7px; border-color:transparent currentColor; transition:transform .15s; }
+  .chev[aria-expanded="true"]::before { transform:rotate(90deg); }
+  .tn {
+    flex:1; min-width:0; display:flex; align-items:center; gap:.45rem; min-height:32px; padding:.15rem .45rem;
+    border:2px solid transparent; border-radius:6px; background:none; text-align:left; cursor:pointer; font-family:var(--mono); font-size:.85rem;
+  }
+  .tn:hover { background:#ffffff0f; }
+  .tn[draggable="true"] { cursor:grab; }
+  .tn[aria-current="true"] { background:var(--panel2); border-color:var(--yellow); }
+  .tn .nm { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .tn .mt { margin-left:auto; color:#9d94c7; font-size:.7rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; flex:0 1 auto; }
+  .tn .no { color:#7d73ad; font-size:.68rem; font-variant-numeric:tabular-nums; flex:none; }
+  .tn.virt { color:var(--muted); font-style:italic; }
+  .tn.bad { border-color:#ff4d4d88; }
+  .tn.bad .nm { color:#ffb3c1; text-decoration:wavy underline #ff4d4d; text-underline-offset:3px; }
+  .tn.new { animation:moved .9s ease-out; }
+  .ico { display:inline-block; flex:none; width:15px; height:12px; }
+  .ico.dir { background:var(--yellow); clip-path:polygon(0 0,42% 0,52% 20%,100% 20%,100% 100%,0 100%); }
+  .ico.dir.root { background:var(--muted); }
+  .ico.dir.virt { background:transparent; outline:1.5px dashed var(--yellow); outline-offset:-2px; clip-path:none; border-radius:2px; height:10px; }
+  .ico.file { width:11px; height:14px; background:var(--cyan); clip-path:polygon(0 0,62% 0,100% 32%,100% 100%,0 100%); }
+  .ico.user { width:13px; height:13px; background:radial-gradient(circle at 50% 30%,var(--green) 0 28%,transparent 30%),radial-gradient(ellipse at 50% 110%,var(--green) 0 55%,transparent 57%); }
+  .ico.grp { width:16px; height:13px; background:radial-gradient(circle at 30% 30%,var(--green) 0 18%,transparent 20%),radial-gradient(circle at 70% 30%,#8ff0c6 0 18%,transparent 20%),radial-gradient(ellipse at 30% 115%,var(--green) 0 38%,transparent 40%),radial-gradient(ellipse at 70% 115%,#8ff0c6 0 38%,transparent 40%); }
+  .ico.rm { width:12px; height:12px; background:linear-gradient(45deg,transparent 42%,#ff6b6b 42% 58%,transparent 58%),linear-gradient(-45deg,transparent 42%,#ff6b6b 42% 58%,transparent 58%); }
+  .ico.big { transform:scale(1.6); transform-origin:left center; margin-right:.5rem; }
+
+  .ex-pane { padding:1rem 1.1rem; display:grid; gap:.75rem; align-content:start; min-width:0; }
+  .pn-h { display:flex; align-items:center; gap:.6rem; }
+  .pn-h > div { min-width:0; }
+  .pn-h h4 { margin:0; font-family:var(--mono); font-size:1.05rem; overflow-wrap:anywhere; }
+  .pn-h p { margin:.1rem 0 0; color:var(--muted); font-size:.8rem; font-variant-numeric:tabular-nums; }
+  .pn-note { margin:0; color:var(--muted); font-size:.88rem; max-width:65ch; }
+  .pn-f { display:grid; gap:.5rem .7rem; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); }
+  .pn-f .wide { grid-column:1/-1; }
+  .pn-f .field { font-size:.85rem; }
+  .pn-f .input { font-family:var(--mono); font-size:.88rem; }
+  .pn-f textarea.input { min-height:14em; }
+  .pn-chips { display:flex; flex-wrap:wrap; align-items:center; gap:.35rem; font-size:.85rem; color:var(--muted); }
+  .mchip { min-height:30px; padding:.1rem .7rem; border-radius:999px; border:2px dashed var(--line2); background:none; font-family:var(--mono); font-size:.82rem; font-weight:700; cursor:pointer; }
+  .mchip[aria-pressed="true"] { border-style:solid; border-color:var(--green); background:#0e3b2c; color:#b9f7df; }
+  .mchip[aria-pressed="true"]::before { content:"\2713  "; }
+  .pn-tools { display:flex; flex-wrap:wrap; gap:.4rem; border-top:1px solid var(--line); padding-top:.75rem; }
+  .pn-tools .danger { margin-left:auto; }
+  .pn-empty { display:grid; gap:.4rem; align-content:center; justify-items:start; min-height:220px; padding:1rem; border:2px dashed var(--line); border-radius:8px; color:var(--muted); }
+  .pn-empty b { color:var(--ink); font-size:1rem; }
+  .pn-empty p { margin:0; max-width:55ch; font-size:.88rem; }
+
+  /* JSON view */
+  .sj { display:grid; gap:.6rem; }
+  .sj .warn { color:var(--yellow); }
+  #sjText { min-height:20em; font-family:var(--mono); font-size:.8rem; line-height:1.5; resize:vertical; white-space:pre; }
+  .sj-bar { display:flex; flex-wrap:wrap; gap:.4rem; align-items:center; }
+  .sj-bar .sep { width:1px; align-self:stretch; background:var(--line); margin:0 .2rem; }
+  #sjMsg { margin:0; font-weight:600; }
+  #sjMsg:empty { display:none; }
+  #sjMsg.bad { color:#ffb3c1; }
+  .sj-errs { margin:0; padding-left:1.2rem; display:grid; gap:.2rem; color:#ffb3c1; font-size:.88rem; }
+  .sj-errs:empty { display:none; }
+  .linkish { padding:0; border:0; background:none; color:#ffb3c1; text-decoration:underline; text-underline-offset:3px; cursor:pointer; text-align:left; font-family:var(--mono); }
+  .linkish:hover { color:var(--ink); }
+  .sj-claude { border:2px dashed var(--line2); border-radius:8px; padding:.55rem .8rem; }
+  .sj-claude[open] { display:grid; gap:.55rem; }
+  .sj-claude summary { cursor:pointer; font-weight:700; }
+  .sj-claude .btn { justify-self:start; }
+  .sj-claude pre { margin:0; max-height:300px; overflow:auto; padding:.6rem .7rem; background:var(--dark); border:1px solid var(--line); border-radius:8px; font-size:.78rem; line-height:1.5; white-space:pre-wrap; overflow-wrap:anywhere; }
+
   @media (max-width:820px) {
     .su-grid { grid-template-columns:minmax(0,1fr); }
     .su-side { border-right:0; border-bottom:2px solid var(--line); }
+    .ex { grid-template-columns:minmax(0,1fr); }
+    .ex-nav { border-right:0; border-bottom:2px solid var(--line); max-height:55vh; }
   }
 
   @media (max-width:560px) {
@@ -332,7 +465,8 @@
     .actions .btn { flex:1 1 auto; justify-content:center; padding:.3em .55em; }
     .actions .sep { display:none; }
     .lock { width:100%; }
-    .g-head, .g-opts { padding-left:.8rem; padding-right:.8rem; }
+    .g-head { padding-left:.8rem; padding-right:.8rem; }
+    .g-opts { margin-left:.8rem; margin-right:.8rem; }
     .tiles { padding:.2rem .8rem .9rem; }
   }
   @media (prefers-reduced-motion:reduce) {
@@ -354,6 +488,9 @@
       <canvas class="bot" width="26" height="26" role="img" aria-label="Pixel robot"></canvas>
       <h1>EXAM LOCK</h1>
       <p>Teacher control panel</p>
+      <label class="field">Name
+        <input class="input" id="user" autocomplete="username" maxlength="32" placeholder="admin or your teacher name" spellcheck="false" autocapitalize="none">
+      </label>
       <label class="field">Password
         <input class="input" id="pw" type="password" autocomplete="current-password" required>
       </label>
@@ -382,6 +519,9 @@
         <button class="btn sound" id="sound" type="button" aria-pressed="false">Sound: off</button>
         <a class="btn" href="/api/events.csv" download="exam-lock-events.csv">Export CSV</a>
         <button class="btn" id="clearLog" type="button">Clear log</button>
+        <button class="btn" id="openTeachers" type="button" hidden>Teachers</button>
+        <span class="sep" aria-hidden="true"></span>
+        <span class="who"><span class="sr">Signed in as </span><b id="who"></b></span>
         <button class="btn" id="logout" type="button">Log out</button>
       </nav>
     </div>
@@ -400,11 +540,11 @@
         <div class="su-side">
           <h3 id="suListH">Saved setups</h3>
           <ul id="suList" aria-labelledby="suListH"></ul>
-          <p class="su-none" id="suNone">None yet. Build one or start from a preset.</p>
+          <p class="su-none" id="suNone">None yet. Build one or start from a template.</p>
           <button class="btn small" id="suNew" type="button">+ New setup</button>
-          <h3>Presets</h3>
+          <h3 id="suTplH">Templates</h3>
           <p class="su-none">Fills the editor. Nothing is saved until you press Save.</p>
-          <div class="su-presets" id="suPresets"></div>
+          <ul class="su-tpl" id="suPresets" aria-labelledby="suTplH"></ul>
           <details class="su-rules" open>
             <summary>Rules</summary>
             <ul>
@@ -430,9 +570,47 @@
               <span class="su-state" id="suState" aria-live="polite"></span>
             </div>
             <p class="su-errline" id="suErr" role="alert"></p>
-            <ol id="suSteps" aria-label="Steps, run from top to bottom"></ol>
-            <p class="su-none" id="suNoSteps">No steps yet. Add the first one below.</p>
-            <div class="su-add" id="suAdd" role="group" aria-label="Add a step"><span>Add step:</span></div>
+            <div class="su-views" role="group" aria-label="Editor view">
+              <button class="vbtn" type="button" data-view="tree" aria-pressed="true">Explorer</button>
+              <button class="vbtn" type="button" data-view="list" aria-pressed="false">Steps</button>
+              <button class="vbtn" type="button" data-view="json" aria-pressed="false">JSON · import / export</button>
+              <span class="su-count" id="suCount"></span>
+            </div>
+            <div class="ex" id="vTree">
+              <nav class="ex-nav" id="exNav" aria-label="Setup contents"></nav>
+              <div class="ex-pane" id="exPane"></div>
+            </div>
+            <div class="su-list" id="vList" hidden>
+              <div class="su-listbar">
+                <p class="su-none">Every step in run order. New steps from the Explorer go in the standard order: removals, groups, users, folders, files.</p>
+                <button class="btn small" id="suSort" type="button">Sort into standard order</button>
+              </div>
+              <ol id="suSteps" aria-label="Steps, run from top to bottom"></ol>
+              <p class="su-none" id="suNoSteps">No steps yet. Add the first one below.</p>
+              <div class="su-add" id="suAdd" role="group" aria-label="Add a step"><span>Add step:</span></div>
+            </div>
+            <div class="sj" id="vJson" hidden>
+              <p class="su-none">The whole setup as JSON. Copy or download it to keep it or to move it to another panel. To import, paste JSON here or open a .json file, then press Load. Loading fills the editor only: nothing is saved or run. <strong class="warn">Passwords are in plain text.</strong></p>
+              <label class="sr" for="sjText">Setup as JSON</label>
+              <textarea class="input" id="sjText" spellcheck="false" autocomplete="off"></textarea>
+              <div class="sj-bar">
+                <button class="btn yellow small" id="sjLoad" type="button">Load into editor</button>
+                <button class="btn small" id="sjFileBtn" type="button">Open .json file…</button>
+                <input type="file" id="sjFile" accept=".json,application/json" hidden>
+                <span class="sep" aria-hidden="true"></span>
+                <button class="btn small" id="sjCopy" type="button">Copy</button>
+                <button class="btn small" id="sjDown" type="button">Download .json</button>
+                <button class="btn small" id="sjShow" type="button">Show current setup</button>
+              </div>
+              <p id="sjMsg" role="status"></p>
+              <ul class="sj-errs" id="sjErrs"></ul>
+              <details class="sj-claude">
+                <summary>Let Claude write a setup</summary>
+                <p class="su-none">Copy the format, paste it into Claude, describe your exam after "My setup:", then paste Claude's answer in the box above and press Load.</p>
+                <button class="btn small yellow" id="sjFmtCopy" type="button">Copy format for Claude</button>
+                <pre id="sjFmt"></pre>
+              </details>
+            </div>
           </form>
           <div class="su-run">
             <h3>Run on a group</h3>
@@ -522,6 +700,35 @@
 </dialog>
 <datalist id="groupList"></datalist>
 
+<dialog id="tdlg" class="wide" aria-labelledby="tTitle">
+  <div class="stripe"></div>
+  <div class="d-in">
+    <h2 id="tTitle" tabindex="-1">Teachers</h2>
+    <p class="t-note">Each teacher sees only their own groups, machines and setups. Give them the panel address, their name and password.</p>
+    <ul id="tList" aria-labelledby="tTitle"></ul>
+    <p class="t-note" id="tNone" hidden>No teachers yet. Add the first one below.</p>
+    <p class="t-msg" id="tMsg" role="status"></p>
+    <form id="tAdd" aria-labelledby="tAddH">
+      <h3 id="tAddH">Add teacher</h3>
+      <div class="t-row">
+        <label class="field">Name
+          <input class="input" id="tName" required maxlength="32" pattern="[A-Za-z0-9_.\-]{2,32}" autocomplete="off" spellcheck="false" autocapitalize="none"
+                 title="2 to 32 of a-z 0-9 _ . - (not admin)">
+        </label>
+        <label class="field">Password
+          <input class="input" id="tPw" type="password" required minlength="8" maxlength="200" autocomplete="new-password">
+        </label>
+        <button class="btn small" type="button" id="tPwShow">Show</button>
+        <button class="btn yellow" type="submit">Add</button>
+      </div>
+    </form>
+    <div class="d-foot">
+      <span></span>
+      <button class="btn" type="button" id="tClose">Close</button>
+    </div>
+  </div>
+</dialog>
+
 <script>
 "use strict";
 const $ = (s, r = document) => r.querySelector(s);
@@ -566,15 +773,19 @@ function showLogin() {
   $("#app").hidden = true; $("#login").hidden = false; $("#lost").hidden = true;
   if ($("#mdlg").open) $("#mdlg").close();
   $("#setups").hidden = true; clearTimeout(jobsT); $("#openSetups").setAttribute("aria-expanded", "false");
-  $("#pw").value = ""; $("#pw").focus();
+  if ($("#tdlg").open) $("#tdlg").close();
+  $("#openTeachers").hidden = true; $("#who").textContent = "";
+  keyCache = null; shown = false; renderCmds();     // enroll key is per account: never show the previous user's
+  $("#showKey").textContent = "Show"; $("#showKey").setAttribute("aria-expanded", "false");
+  $("#user").value = ""; $("#pw").value = ""; $("#user").focus();
 }
 $("#loginForm").addEventListener("submit", async e => {
   e.preventDefault();
   const err = $("#loginErr"); err.textContent = "";
   try {
-    await api("POST", "/api/login", { password: $("#pw").value });
+    await api("POST", "/api/login", { user: $("#user").value.trim(), password: $("#pw").value });
     startApp();
-  } catch (x) { err.textContent = x.message === "wrong password" ? "Wrong password." : x.message; $("#pw").select(); }
+  } catch (x) { err.textContent = x.message === "wrong name or password" ? "Wrong name or password." : x.message; $("#pw").select(); }
 });
 $("#logout").addEventListener("click", async () => {
   try { await api("POST", "/api/logout", {}); } catch (_) {}
@@ -585,6 +796,7 @@ function startApp() {
   $("#login").hidden = true; $("#app").hidden = false;
   lastId = 0; first = true; cards.clear(); $("#groups").replaceChildren(); $("#feed").replaceChildren();
   $("#feed").removeAttribute("aria-live");
+  api("GET", "/api/me").then(m => { $("#who").textContent = m.name; $("#openTeachers").hidden = !m.admin; }).catch(() => {});
   poll();
 }
 
@@ -683,16 +895,17 @@ function buildCard(name) {
   lt.append(lb, ls); lock.append(knob, lt);
   head.append(title, lock);
 
-  const opts = el("div", "g-opts");
+  const opts = el("div", "g-opts"), tg = el("div", "g-toggles");
   const sl = el("label", "strict"), cb = el("input"); cb.type = "checkbox";
-  sl.append(cb, "STRICT ", el("small", null, "(block all other ports too)"));
+  sl.append(cb, "STRICT", el("small", null, "block all other ports too"));
   const nl = el("label", "strict"), nb = el("input"); nb.type = "checkbox";
-  nl.append(nb, "NOTIFY ", el("small", null, "(tell users on screen when the lock turns on or off)"));
+  nl.append(nb, "NOTIFY", el("small", null, "on-screen notice when the lock turns on or off"));
+  tg.append(sl, nl);
   const al = el("label", "field allow"), ai = el("input", "input");
   ai.type = "text"; ai.placeholder = "e.g. moodle.lu edulabo.lu"; ai.autocomplete = "off"; ai.spellcheck = false;
   ai.setAttribute("enterkeyhint", "done");
-  al.append(el("span", null, "Allowed sites "), el("span", "hint", "space-separated, saves on Enter"), ai);
-  opts.append(sl, nl, al);
+  al.append(el("span", "al-l", "Allowed sites"), ai, el("span", "hint", "space-separated, saves on Enter"));
+  opts.append(tg, al);
 
   const tiles = el("ul", "tiles"); tiles.setAttribute("aria-label", "Machines in " + name);
   const empty = el("div", "g-empty"); const del = el("button", "btn small danger", "Delete group"); del.type = "button";
@@ -909,14 +1122,135 @@ $("#mRemove").addEventListener("click", async () => {
   if (await act(() => api("DELETE", "/api/machines/" + m.id))) dlg.close();
 });
 
+/* ---------- teachers dialog (admin only; the server answers 403 to anyone else) ---------- */
+const tdlg = $("#tdlg");
+const tNote = m => { $("#tMsg").textContent = m; };
+function pwToggle(btn, inp) {
+  btn.addEventListener("click", () => {
+    const show = inp.type === "password";
+    inp.type = show ? "text" : "password"; btn.textContent = show ? "Hide" : "Show";
+  });
+}
+pwToggle($("#tPwShow"), $("#tPw"));
+async function tAct(fn, done) {     // the toast sits under the modal backdrop, so errors also go in the dialog
+  tNote("");
+  try { await fn(); } catch (e) { if (!(e instanceof Unauth)) { tNote(e.message || "Request failed"); toast(e.message || "Request failed"); } return false; }
+  await loadTeachers(); tNote(done); return true;
+}
+async function loadTeachers() {
+  let list;
+  try { list = await api("GET", "/api/teachers"); }
+  catch (e) { if (!(e instanceof Unauth)) { tNote(e.message); toast(e.message); } return; }
+  $("#tNone").hidden = list.length > 0;
+  $("#tList").replaceChildren(...list.map(teacherRow));
+}
+function teacherRow(t) {
+  const li = el("li");
+  const n = t.machines;
+  const meta = el("span", "t-meta", n + (n === 1 ? " machine" : " machines") + " · added " + new Date(t.created * 1000).toLocaleDateString());
+  const reset = el("button", "btn small", "Reset password"), del = el("button", "btn small danger", "Delete");
+  reset.type = del.type = "button";
+  reset.setAttribute("aria-label", "Reset password of " + t.name);
+  del.setAttribute("aria-label", "Delete teacher " + t.name);
+  reset.addEventListener("click", () => {
+    const open = li.querySelector(".t-pw"); if (open) { open.querySelector("input").focus(); return; }
+    const f = el("form", "t-pw"), inp = el("input", "input");
+    inp.type = "password"; inp.required = true; inp.minLength = 8; inp.maxLength = 200; inp.autocomplete = "new-password";
+    inp.setAttribute("aria-label", "New password for " + t.name);
+    const show = el("button", "btn small", "Show"), save = el("button", "btn small yellow", "Save"), cancel = el("button", "btn small", "Cancel");
+    show.type = cancel.type = "button"; save.type = "submit"; pwToggle(show, inp);
+    cancel.addEventListener("click", () => { f.remove(); reset.focus(); });
+    f.addEventListener("submit", async e => {
+      e.preventDefault();
+      if (await tAct(() => api("POST", "/api/teachers/" + t.id + "/password", { password: inp.value }), "New password saved for " + t.name + ".")) $("#tTitle").focus();
+    });
+    f.append(inp, show, save, cancel); li.append(f); inp.focus();
+  });
+  del.addEventListener("click", async () => {
+    if (!confirm("Delete teacher " + t.name + "?\n\nThis removes the account and everything of that teacher: "
+        + n + (n === 1 ? " machine" : " machines") + ", all groups, setups, runs and events. It cannot be undone.")) return;
+    if (await tAct(() => api("DELETE", "/api/teachers/" + t.id), "Teacher " + t.name + " deleted.")) $("#tTitle").focus();
+  });
+  li.append(el("span", "t-name", t.name), meta, reset, del);
+  return li;
+}
+$("#openTeachers").addEventListener("click", () => {
+  tNote(""); $("#tAdd").reset(); $("#tPw").type = "password"; $("#tPwShow").textContent = "Show";
+  $("#tList").replaceChildren(); $("#tNone").hidden = true;
+  tdlg.showModal(); loadTeachers();
+});
+$("#tClose").addEventListener("click", () => tdlg.close());
+tdlg.addEventListener("close", () => { const b = $("#openTeachers"); if (!b.hidden) b.focus(); });
+$("#tAdd").addEventListener("submit", async e => {
+  e.preventDefault();
+  const name = $("#tName").value.trim().toLowerCase();
+  if (await tAct(() => api("POST", "/api/teachers", { name, password: $("#tPw").value }), "Added " + name + ". Give them the panel address, the name and the password.")) {
+    $("#tAdd").reset(); $("#tPw").type = "password"; $("#tPwShow").textContent = "Show"; $("#tName").focus();
+  }
+});
+
 /* ---------- exam setups ---------- */
 const suPanel = $("#setups");
-const PATH_RE = /^\/(home|srv|opt|mnt|media|tmp|exam|data)(\/|$)/, UNAME_RE = /^[a-z0-9_-]{1,32}$/, MODE_RE = /^[0-7]{3,4}$/;
-const CHECKS = {   // client hints only; the server validates for real
-  path: [v => PATH_RE.test(v), "Must start with /home /srv /opt /mnt /media /tmp /exam or /data."],
-  name: [v => UNAME_RE.test(v), "Lowercase letters, digits, _ and - only."],
-  names: [v => v.every(n => UNAME_RE.test(n)), "Each name: lowercase letters, digits, _ and - only."],
-  mode: [v => MODE_RE.test(v), "3 or 4 digits from 0 to 7, e.g. 755."],
+/* pure:start  (no DOM below until pure:end; tests/test_panel_editor.js runs this block in node) */
+// Same rules as validate_step in app.py; these are hints, the server decides.
+const ROOTS = ["/home", "/srv", "/opt", "/mnt", "/media", "/tmp", "/exam", "/data"];
+const S_PATH = /^\/[A-Za-z0-9 _.@+\/-]{1,300}$/, S_NAME = /^[a-z_][a-z0-9_-]{0,31}$/, S_MODE = /^[0-7]{3,4}$/;
+const SEG_RE = /^[A-Za-z0-9 _.@+-]{1,255}$/;
+const PRIVILEGED = ["root", "sudo", "adm", "admin", "wheel", "shadow", "disk", "docker", "lxd", "staff", "video0"];
+const MAX_STEPS = 100, MAX_CONTENT = 65536;
+const isNorm = v => v.split("/").slice(1).every(s => s && s !== "." && s !== "..");   // posixpath.normpath(v) == v
+const falsy = v => v == null || v === false || v === 0 || v === "" || (typeof v === "object" && !Object.keys(v).length);
+const or = (v, d) => falsy(v) ? d : v;                                                // Python's "v or d"
+const ulen = s => [...s].length;                                                     // Python len(): code points
+
+function pathErr(v, deleting) {
+  if (typeof v !== "string" || !S_PATH.test(v) || !isNorm(v)) return "invalid path";
+  const root = ROOTS.find(r => v.startsWith(r + "/"));
+  if (!root) return "path must be below " + ROOTS.join(", ");
+  if (deleting && root === "/home" && v.split("/").length - 1 < 3) return "delete users with a user step, not their home folder";
+  return null;
+}
+const nameErr = v => typeof v === "string" && S_NAME.test(v) ? null : "invalid user/group name (lowercase letters, digits, _ -)";
+function stepErr(st) {
+  if (!st || typeof st !== "object" || Array.isArray(st)) return "step must be an object";
+  const t = st.type;
+  let e;
+  if (t === "dir" || t === "file") {
+    if ((e = pathErr(st.path))) return e;
+    const owner = or(st.owner, "root");
+    if ((e = nameErr(owner)) || (e = nameErr(or(st.group, owner)))) return e;
+    const mode = or(st.mode, t === "dir" ? "755" : "644");
+    if (typeof mode !== "string" || !S_MODE.test(mode)) return "invalid mode";
+    if (t === "file") {
+      const c = "content" in st ? st.content : "";
+      if (typeof c !== "string" || ulen(c) > MAX_CONTENT || c.includes("\0")) return "file content too large or binary";
+    }
+  } else if (t === "delete") return pathErr(st.path, true);
+  else if (t === "group" || t === "group_del") return nameErr(st.name) || (PRIVILEGED.includes(st.name) ? "privileged group" : null);
+  else if (t === "user") {
+    if ((e = nameErr(st.name))) return e;
+    const pw = or(st.password, "");
+    if (typeof pw !== "string" || ulen(pw) > 128 || /[\n\r\0]/.test(pw)) return "invalid password";
+    const gs = or(st.groups, []);
+    if (!Array.isArray(gs) || gs.length > 20) return "groups must be a list";
+    for (const g of gs) if ((e = nameErr(g))) return e;
+    if (gs.some(g => PRIVILEGED.includes(g))) return "privileged group (sudo, adm, ...) is not allowed";
+  } else if (t === "user_del") return nameErr(st.name);
+  else return "unknown step type";
+  return null;
+}
+function stepsErrs(steps) {   // shortcut: skips the server's 512 KB total limit, the server still reports it
+  if (!Array.isArray(steps) || !steps.length || steps.length > MAX_STEPS) return ["1 to " + MAX_STEPS + " steps required"];
+  return steps.map((s, i) => { const e = stepErr(s); return e && "step " + (i + 1) + ": " + e; }).filter(Boolean);
+}
+
+const PRIV_MSG = "Admin groups (sudo, adm, docker, ...) are not allowed.";
+const CHECKS = {   // field hints: fn(value, step type) -> message or null
+  path: (v, t) => pathErr(v, t === "delete") && (t === "delete" && /^\/home\/[^/]+$/.test(v) ? "Remove a home folder with a Delete user step."
+    : "Full path below /home /srv /opt /mnt /media /tmp /exam or /data; no //, . or .. and no / at the end."),
+  name: (v, t) => nameErr(v) ? "Lowercase letters, digits, _ and -; starts with a letter or _." : (t === "group" || t === "group_del") && PRIVILEGED.includes(v) ? PRIV_MSG : null,
+  names: v => v.some(nameErr) ? "Each name: lowercase letters, digits, _ and -; starts with a letter or _." : v.some(g => PRIVILEGED.includes(g)) ? PRIV_MSG : null,
+  mode: v => S_MODE.test(v) ? null : "3 or 4 digits from 0 to 7, e.g. 755.",
 };
 const F = {
   path: { label: "Path", ph: "/exam/files", check: "path", wide: true },
@@ -938,27 +1272,36 @@ const TYPES = {
   group_del: { label: "Delete group", add: "Delete group", fields: ["name"], del: true },
   user_del: { label: "Delete user", add: "Delete user", fields: ["name", "remove_home"], del: true, def: { remove_home: true } },
 };
-const PRESETS = [
-  { name: "Exam folder for students", steps: [
-    { type: "dir", path: "/exam/files", mode: "755" },
-    { type: "file", path: "/exam/files/README.txt", content: "Exam files for this session.\nSave your answers in your home folder.\n", mode: "644" },
+const TEMPLATES = [
+  { name: "Empty exam folder", desc: "/exam/work: every student can write, nobody can delete the files of others.", steps: [
+    { type: "dir", path: "/exam/work", mode: "1777" },
   ] },
-  { name: "Student users", steps: [
+  { name: "Exam folder + students group + 2 users", desc: "Group students, users student01 and student02, read-only exam files for the group.", steps: [
     { type: "group", name: "students" },
-    ...["user01", "user02", "user03"].map(name => ({ type: "user", name, password: "", groups: ["students"] })),
+    { type: "user", name: "student01", groups: ["students"] },
+    { type: "user", name: "student02", groups: ["students"] },
+    { type: "dir", path: "/exam/files", group: "students", mode: "750" },
+    { type: "file", path: "/exam/files/README.txt", group: "students", mode: "640",
+      content: "Exam files for this session.\nSave your answers in your home folder.\n" },
+  ] },
+  { name: "Clean up", desc: "Deletes the two users with their home folders, the group and both exam folders.", steps: [
+    { type: "user_del", name: "student01", remove_home: true },
+    { type: "user_del", name: "student02", remove_home: true },
+    { type: "group_del", name: "students" },
+    { type: "delete", path: "/exam/files" },
+    { type: "delete", path: "/exam/work" },
   ] },
 ];
-const SU = { id: null, name: "", steps: [], dirty: false, list: [] };
 const splitList = v => v.split(",").map(x => x.trim()).filter(Boolean);
-const when = v => { const d = new Date(typeof v === "number" ? (v < 1e12 ? v * 1000 : v) : v); return isNaN(d) ? String(v) : d.toLocaleString([], { dateStyle: "short", timeStyle: "short" }); };
-let uidN = 0; const uid = () => "su" + (++uidN);
 
 function mkStep(type, from = {}, swap = false) {     // swap: type changed, keep path/name but not mode
   const T = TYPES[type], s = { type };
   for (const f of T.fields) {
     let v = from[f];
-    if (v == null || (swap && f === "mode")) v = T.def && f in T.def ? T.def[f] : F[f].list ? [] : F[f].box ? false : "";
+    if (v == null || (swap && f === "mode") || (!F[f].box && typeof v !== "string" && falsy(v))) v = T.def && f in T.def ? T.def[f] : F[f].list ? [] : F[f].box ? false : "";
     if (F[f].list && !Array.isArray(v)) v = splitList(String(v));
+    else if (F[f].box) v = !!v;
+    else if (!F[f].list && typeof v !== "string") v = String(v);   // keeps the text inputs safe; the server still sees bad values
     s[f] = v;
   }
   return s;
@@ -968,12 +1311,74 @@ function clean(s) {
   const o = { type: s.type };
   for (const f of TYPES[s.type].fields) {
     let v = s[f];
-    if (typeof v === "string" && f !== "content") v = v.trim();
+    if (typeof v === "string" && ["name", "owner", "group", "mode"].includes(f)) v = v.trim();   // path, password, content: spaces are allowed, keep them
     if (F[f].opt && (v === "" || (Array.isArray(v) && !v.length))) continue;
     o[f] = v;
   }
   return o;
 }
+
+// Explorer = a view of the flat steps array, never a second copy: every step stays where it is, so
+// export(import(x)) keeps order, repeats and removals. Only steps the editor adds follow the standard order.
+const RANK = { delete: 0, user_del: 0, group_del: 0, group: 1, user: 2, dir: 3, file: 4 };   // removals run first
+const REMOVES = ["delete", "user_del", "group_del"];
+const treeable = p => typeof p === "string" && isNorm(p) && ROOTS.some(r => p.startsWith(r + "/"));
+function buildTree(steps) {
+  const root = { name: "", path: "", kids: new Map(), steps: [] };
+  const out = { root, users: [], groups: [], removes: [], other: [] };
+  const node = path => {
+    let n = root;
+    for (const seg of path.split("/").slice(1)) {
+      if (!n.kids.has(seg)) n.kids.set(seg, { name: seg, path: n.path + "/" + seg, kids: new Map(), steps: [] });
+      n = n.kids.get(seg);
+    }
+    return n;
+  };
+  for (const r of ROOTS) node(r);
+  steps.forEach((s, i) => {
+    const t = s && s.type;
+    if ((t === "dir" || t === "file") && treeable(s.path)) node(s.path).steps.push(i);
+    else if (t === "user") out.users.push(i);
+    else if (t === "group") out.groups.push(i);
+    else if (REMOVES.includes(t)) out.removes.push(i);
+    else out.other.push(i);                         // bad path or unknown type: listed under "Needs fixing"
+  });
+  return out;
+}
+function insertIndex(steps, type) {                 // after the last step of the same or an earlier kind
+  let j = -1;
+  steps.forEach((s, i) => { if ((RANK[s && s.type] ?? 9) <= RANK[type]) j = i; });
+  return j + 1;
+}
+const under = (p, base) => typeof p === "string" && (p === base || p.startsWith(base + "/"));
+const fsStep = s => s && (s.type === "dir" || s.type === "file");
+function movePath(steps, from, to) {               // rename/move a folder or file; removal steps stay as they are
+  if (from === to || to.startsWith(from + "/")) return 0;
+  let n = 0;
+  for (const s of steps) if (fsStep(s) && under(s.path, from)) { s.path = to + s.path.slice(from.length); n++; }
+  return n;
+}
+const dropPath = (steps, path) => steps.filter(s => !(fsStep(s) && under(s.path, path)));
+const sortSteps = steps => steps.slice().sort((a, b) => (RANK[a && a.type] ?? 9) - (RANK[b && b.type] ?? 9));
+function freeName(taken, base, ext = "") {
+  for (let i = 1; ; i++) { const n = base + (i > 1 ? "-" + i : "") + ext; if (!taken(n)) return n; }
+}
+function parseImport(text) {
+  let j;
+  try { j = JSON.parse(text); } catch (e) { return { error: "This is not valid JSON: " + e.message }; }
+  const steps = Array.isArray(j) ? j : j && typeof j === "object" ? j.steps : undefined;
+  if (!Array.isArray(steps)) return { error: 'Expected {"name": "...", "steps": [...]} or a list of steps.' };
+  if (!steps.length || steps.length > MAX_STEPS) return { error: "1 to " + MAX_STEPS + " steps required." };
+  const bad = steps.findIndex(s => !s || typeof s !== "object" || Array.isArray(s));
+  if (bad >= 0) return { error: "step " + (bad + 1) + ": step must be an object" };
+  return { name: !Array.isArray(j) && typeof j.name === "string" ? j.name.trim().slice(0, 60) : "", steps, hints: stepsErrs(steps) };
+}
+/* pure:end */
+
+const SU = { id: null, name: "", steps: [], dirty: false, list: [], view: "tree", sel: null, open: new Set(ROOTS), err: null };
+const when = v => { const d = new Date(typeof v === "number" ? (v < 1e12 ? v * 1000 : v) : v); return isNaN(d) ? String(v) : d.toLocaleString([], { dateStyle: "short", timeStyle: "short" }); };
+let uidN = 0; const uid = () => "su" + (++uidN);
+
 function summary(s) {
   const q = v => (typeof v === "string" && v.trim()) || "…";
   const own = s.owner != null && (s.owner.trim() || s.group.trim()) ? ", owner " + (s.owner.trim() || "root") + ":" + (s.group.trim() || "root") : "";
@@ -1008,9 +1413,9 @@ function buildField(s, f, changed) {
   inp.value = d.list ? s[f].join(", ") : s[f];
   const hint = el("span", "f-hint"); hint.id = uid(); hint.hidden = true;
   const check = () => {
-    const c = CHECKS[d.check], v = d.list ? s[f] : s[f].trim();
-    const bad = !!c && (d.list ? v.length > 0 : v !== "") && !c[0](v);
-    inp.setAttribute("aria-invalid", String(bad)); hint.hidden = !bad; hint.textContent = bad ? c[1] : "";
+    const c = CHECKS[d.check], v = d.list ? s[f] : d.check === "path" ? s[f] : s[f].trim();
+    const msg = c && (d.list ? v.length > 0 : v !== "") ? c(v, s.type) : null, bad = !!msg;
+    inp.setAttribute("aria-invalid", String(bad)); hint.hidden = !bad; hint.textContent = msg || "";
     if (bad) inp.setAttribute("aria-describedby", hint.id); else inp.removeAttribute("aria-describedby");
   };
   inp.addEventListener("input", () => { s[f] = d.list ? splitList(inp.value) : inp.value; check(); changed(); });
@@ -1086,6 +1491,406 @@ for (const k in TYPES) {
   $("#suAdd").append(b);
 }
 
+/* explorer view: folders and files as a tree, plus users, groups and removals */
+const exNav = $("#exNav"), exPane = $("#exPane");
+const idxOf = s => SU.steps.indexOf(s);
+const baseName = p => p.slice(p.lastIndexOf("/") + 1);
+const dirOf = p => p.slice(0, p.lastIndexOf("/"));
+const KIND = { dir: "Folder", file: "File", group: "Group", user: "User", delete: "Delete on the VMs", user_del: "Delete user", group_del: "Delete group" };
+const say = t => { $("#suLive").textContent = t; };
+const ico = cls => { const i = el("span", "ico " + cls); i.setAttribute("aria-hidden", "true"); return i; };
+const own = s => { const o = s.owner.trim() || "root"; return o + ":" + (s.group.trim() || o) + " " + (s.mode.trim() || (s.type === "dir" ? "755" : "644")); };
+function openTo(path) { for (let p = dirOf(path); p; p = dirOf(p)) SU.open.add(p); }
+function folders(T) {                 // every folder path in the tree (roots included), for the "Folder" picker
+  const out = [];
+  const walk = n => { for (const k of n.kids.values()) if (k.kids.size || !k.steps.length || SU.steps[k.steps[0]].type === "dir") { out.push(k.path); walk(k); } };
+  walk(T.root); return out.sort();
+}
+function findNode(T, path) {
+  let n = T.root;
+  for (const seg of path.split("/").slice(1)) { n = n.kids.get(seg); if (!n) return null; }
+  return n;
+}
+
+function pickBtn(key, label, icon, metaText, opts = {}) {
+  const b = el("button", "tn" + (opts.virt ? " virt" : "")); b.type = "button"; b.dataset.key = key; b.dataset.pick = key;
+  const sel = SU.sel && (key[0] === "s" ? SU.sel.step === SU.steps[+key.slice(1)] : SU.sel.path === key.slice(1));
+  if (sel) b.setAttribute("aria-current", "true");
+  b.append(ico(icon), el("span", "nm", label));
+  if (metaText) b.append(el("span", "mt", metaText));
+  if (key[0] === "s") {
+    const i = +key.slice(1), e = SU.err && SU.err.step === SU.steps[i] ? SU.err.msg : stepErr(clean(SU.steps[i]));
+    b.append(el("span", "no", "#" + (i + 1)));
+    if (e) { b.classList.add("bad"); b.title = "Step " + (i + 1) + ": " + e; }
+    if (SU.flash === SU.steps[i]) b.classList.add("new");
+  }
+  b.setAttribute("aria-label", (opts.aria || label) + (b.classList.contains("bad") ? ", has a problem" : ""));
+  return b;
+}
+function fsItem(n) {
+  const li = el("li"), first = n.steps.length ? SU.steps[n.steps[0]] : null;
+  const isFile = !!first && first.type === "file" && !n.kids.size, root = ROOTS.includes(n.path), open = SU.open.has(n.path);
+  const r = el("div", "tr" + (isFile ? "" : " fold")); r.dataset.path = n.path;
+  if (!isFile && n.kids.size) {
+    const c = el("button", "chev"); c.type = "button"; c.dataset.key = "c" + n.path; c.dataset.toggle = n.path;
+    c.setAttribute("aria-expanded", String(open)); c.setAttribute("aria-label", (open ? "Collapse " : "Expand ") + n.path);
+    r.append(c);
+  } else r.append(el("span", "chev-sp"));
+  const kind = isFile ? "file" : root ? "dir root" : first ? "dir" : "dir virt";
+  const b = pickBtn(first ? "s" + n.steps[0] : "p" + n.path, n.name + (isFile ? "" : "/"), kind,
+    first ? own(first) : root ? "allowed root" : "auto", { virt: !first, aria: (isFile ? "File " : "Folder ") + n.path });
+  if (!root) b.draggable = true;
+  r.append(b); li.append(r);
+  for (const i of n.steps.slice(1)) {                // same path twice: show every step, never merge them
+    const x = el("div", "tr"); x.append(el("span", "chev-sp"));
+    x.append(pickBtn("s" + i, n.name + " (again)", SU.steps[i].type === "file" ? "file" : "dir", own(SU.steps[i]), { aria: "Another step for " + n.path }));
+    li.append(x);
+  }
+  if (!isFile && n.kids.size && open) li.append(fsList(n));
+  return li;
+}
+function fsList(n) {
+  const kids = [...n.kids.values()].sort((a, b) => {
+    const fa = !a.kids.size && a.steps.length && SU.steps[a.steps[0]].type === "file", fb = !b.kids.size && b.steps.length && SU.steps[b.steps[0]].type === "file";
+    return fa - fb || a.name.localeCompare(b.name);
+  });
+  const ul = el("ul"); ul.append(...kids.map(fsItem)); return ul;
+}
+function exSection(title, cls, adds, list, emptyText) {
+  const sec = el("section", "ex-sec " + cls), head = el("div", "ex-sh"), h = el("h4", null, title);
+  h.id = uid(); head.append(h);
+  for (const [type, label, aria] of adds) {
+    const b = el("button", "mini" + (REMOVES.includes(type) ? " rm" : ""), label); b.type = "button"; b.dataset.add = type; b.dataset.key = "a" + type;
+    b.setAttribute("aria-label", aria); head.append(b);
+  }
+  list.setAttribute("aria-labelledby", h.id);
+  sec.append(head, list);
+  if (emptyText && !list.children.length) sec.append(el("p", "ex-none", emptyText));
+  return sec;
+}
+function stepList(idx, label, icon, metaFn) {
+  const ul = el("ul", "ex-list");
+  ul.append(...idx.map(i => { const li = el("li"), r = el("div", "tr"); r.append(el("span", "chev-sp"), pickBtn("s" + i, label(SU.steps[i]), icon(SU.steps[i]), metaFn(SU.steps[i]))); li.append(r); return li; }));
+  return ul;
+}
+function renderTree() {
+  const T = buildTree(SU.steps), fk = exNav.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+  if (SU.sel && SU.sel.step && idxOf(SU.sel.step) < 0) SU.sel = null;
+  if (SU.sel && SU.sel.path && !findNode(T, SU.sel.path)) SU.sel = null;
+  const fs = el("ul", "ex-list ex-fs");
+  fs.append(...[...T.root.kids.values()].filter(n => n.kids.size || n.steps.length || n.path === "/exam").map(fsItem));
+  const q = v => (typeof v === "string" && v.trim()) || "(no name)";
+  const secs = [
+    exSection("Files and folders", "s-fs", [["dir", "+ Folder", "Add a folder"], ["file", "+ File", "Add a file"]], fs),
+    exSection("Users", "s-us", [["user", "+ User", "Add a user"]], stepList(T.users, s => q(s.name), () => "user",
+      s => s.groups.length ? s.groups.join(", ") : ""), "No users."),
+    exSection("Groups", "s-gr", [["group", "+ Group", "Add a group"]], stepList(T.groups, s => q(s.name), () => "grp", s => {
+      const n = SU.steps.filter(u => u && u.type === "user" && Array.isArray(u.groups) && u.groups.includes(s.name)).length;
+      return n ? n + (n === 1 ? " member" : " members") : "";
+    }), "No groups."),
+    exSection("Remove · runs first", "s-rm", [["delete", "+ Path", "Add: delete a file or folder on the VMs"], ["user_del", "+ User", "Add: delete a user on the VMs"],
+      ["group_del", "+ Group", "Add: delete a group on the VMs"]], stepList(T.removes, s => s.type === "delete" ? q(s.path) : q(s.name), () => "rm",
+      s => ({ delete: "path", user_del: s.remove_home ? "user + home" : "user", group_del: "group" })[s.type]), "Nothing is deleted on the VMs."),
+  ];
+  if (T.other.length) secs.push(exSection("Needs fixing", "s-bad", [], stepList(T.other,
+    s => (s && (s.path || s.name)) || "(empty)", () => "rm", s => KIND[s && s.type] || "unknown type")));
+  exNav.replaceChildren(...secs);
+  SU.flash = null;
+  if (fk) { const f = exNav.querySelector('[data-key="' + CSS.escape(fk) + '"]'); if (f) f.focus(); }
+  syncCount();
+}
+function syncCount() {
+  const n = SU.steps.length, bad = SU.steps.filter(s => stepErr(clean(s))).length;
+  $("#suCount").textContent = n + (n === 1 ? " step" : " steps") + (bad ? " · " + bad + " to fix" : "");
+  $("#suCount").classList.toggle("dirty", bad > 0);
+}
+
+function toolBtn(label, fn, cls = "") { const b = el("button", "btn small" + cls, label); b.type = "button"; b.addEventListener("click", fn); return b; }
+function edited() { markDirty(); renderTree(); }
+function locFields(path, isDir) {     // Folder + Name: rename or move; everything inside moves along
+  const T = buildTree(SU.steps), box = el("div", "pn-f");
+  const fl = el("label", "field"), sel = el("select", "input"); sel.dataset.f = "dir";
+  for (const p of folders(T).filter(p => !under(p, path))) { const o = el("option", null, p + "/"); o.value = p; sel.append(o); }
+  sel.value = dirOf(path); fl.append(el("span", null, "In folder"), sel);
+  const nl = el("label", "field"), ni = el("input", "input"); ni.dataset.f = "name"; ni.value = baseName(path);
+  ni.autocomplete = "off"; ni.spellcheck = false;
+  const hint = el("span", "f-hint"); hint.id = uid(); hint.hidden = true;
+  nl.append(el("span", null, isDir ? "Folder name" : "File name"), ni, hint);
+  const fail = t => { hint.textContent = t; hint.hidden = false; ni.setAttribute("aria-invalid", "true"); ni.setAttribute("aria-describedby", hint.id); };
+  const commit = () => {
+    const nm = ni.value.trim(), to = sel.value + "/" + nm;
+    if (!SEG_RE.test(nm) || nm === "." || nm === "..") return fail("Letters, digits, space and _ . @ + - only.");
+    if (to === path) { hint.hidden = true; ni.setAttribute("aria-invalid", "false"); return; }
+    if (SU.steps.some(s => fsStep(s) && under(s.path, to))) return fail("Something with this name is already there.");
+    const focusF = document.activeElement && document.activeElement.dataset.f;
+    movePath(SU.steps, path, to);
+    SU.open = new Set([...SU.open].map(p => under(p, path) ? to + p.slice(path.length) : p)); openTo(to);
+    if (SU.sel && SU.sel.path) SU.sel = { path: to };
+    edited(); renderPane('[data-f="' + (focusF || "name") + '"]');
+    say("Moved to " + to + ".");
+  };
+  ni.addEventListener("change", commit);
+  ni.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); commit(); } if (e.key === "Escape") { ni.value = baseName(path); commit(); } });
+  sel.addEventListener("change", commit);
+  box.append(fl, nl); return box;
+}
+function paneHead(icon, title, sub) {
+  const h = el("div", "pn-h"), t = el("h4", null, title); t.tabIndex = -1;
+  const w = el("div"); w.append(t, el("p", null, sub)); h.append(ico(icon + " big"), w); return h;
+}
+function renderPane(focusSel) {
+  const sel = SU.sel;
+  if (!sel) {
+    const e = el("div", "pn-empty");
+    e.append(el("b", null, SU.steps.length ? "Pick a folder, file, user or group on the left." : "Empty setup."),
+      el("p", null, "+ Folder and + File add inside the selected folder. Drag a folder or file onto another folder to move it. " +
+        "Removals in the last section run before everything else."),
+      el("p", null, "Or start from a template, or paste JSON in the JSON tab."));
+    exPane.replaceChildren(e); return;
+  }
+  const parts = [], tools = el("div", "pn-tools");
+  if (sel.path) {
+    const root = ROOTS.includes(sel.path);
+    parts.push(paneHead(root ? "dir root" : "dir virt", sel.path + "/", root ? "Allowed root folder" : "Folder without its own step"),
+      el("p", "pn-note", root ? "Steps never create or change this folder itself: add folders and files inside it."
+        : "The VM creates it automatically, with the owner of the first thing inside it. Make it a step to set owner, group and mode."));
+    if (!root) {
+      parts.push(locFields(sel.path, true));
+      tools.append(toolBtn("Make it a folder step", () => addItem("dir", null, sel.path)));
+    }
+    tools.append(toolBtn("+ Folder inside", () => addItem("dir", sel.path)), toolBtn("+ File inside", () => addItem("file", sel.path)));
+    if (!root) tools.append(toolBtn("Remove from setup", () => removeFs(sel.path), " danger"));
+  } else {
+    const s = sel.step, i = idxOf(s), T = TYPES[s.type], fs = fsStep(s) && treeable(s.path);
+    const title = fs ? s.path + (s.type === "dir" ? "/" : "") : s.type === "delete" ? s.path || "Delete a path" : s.name || KIND[s.type] || "Step";
+    parts.push(paneHead(fs ? (s.type === "dir" ? "dir" : "file") : s.type === "user" ? "user" : s.type === "group" ? "grp" : "rm", title,
+      "Step " + (i + 1) + " of " + SU.steps.length + " · " + (KIND[s.type] || "unknown type " + s.type)));
+    const sum = el("p", "step-sum", summary(s)), err = el("p", "step-err"); err.setAttribute("role", "status");
+    const showErr = () => { const e = SU.err && SU.err.step === s ? SU.err.msg : stepErr(clean(s)); err.textContent = e ? "Not valid yet: " + e : ""; err.hidden = !e; };
+    const changed = () => { if (SU.err && SU.err.step === s) SU.err = null; sum.textContent = summary(s); showErr(); edited(); };
+    parts.push(sum);
+    if (fs) parts.push(locFields(s.path, s.type === "dir"));
+    const fl = el("div", "pn-f");
+    for (const f of T ? T.fields : []) if (!(fs && f === "path")) { const fe = buildField(s, f, changed); fe.querySelector("input, textarea").dataset.f = f; fl.append(fe); }
+    if (s.type === "group") {          // renaming a group renames it in the users too: useradd -G fails on a missing group
+      const inp = fl.querySelector('[data-f="name"]');
+      inp.addEventListener("focus", () => { inp.dataset.was = s.name.trim(); });
+      inp.addEventListener("change", () => {
+        const was = inp.dataset.was, now = s.name.trim(); inp.dataset.was = now;
+        if (!was || was === now) return;
+        let n = 0;
+        for (const u of SU.steps) if (u && u.type === "user" && Array.isArray(u.groups) && u.groups.includes(was)) { u.groups = u.groups.map(g => g === was ? now : g); n++; }
+        if (n) { edited(); renderPane('[data-f="name"]'); say("Renamed in " + n + (n === 1 ? " user." : " users.")); }
+      });
+    }
+    if (fl.children.length) parts.push(fl);
+    if (s.type === "user") {
+      const names = [...new Set(SU.steps.filter(x => x && x.type === "group" && x.name).map(x => x.name))];
+      if (names.length) {
+        const box = el("div", "pn-chips"); box.setAttribute("role", "group"); box.setAttribute("aria-label", "Groups in this setup");
+        box.append(el("span", null, "Groups in this setup:"));
+        for (const g of names) {
+          const b = el("button", "mchip", g); b.type = "button"; b.dataset.f = "g:" + g; b.setAttribute("aria-pressed", String(s.groups.includes(g)));
+          b.addEventListener("click", () => { s.groups = s.groups.includes(g) ? s.groups.filter(x => x !== g) : [...s.groups, g]; changed(); renderPane('[data-f="g:' + CSS.escape(g) + '"]'); });
+          box.append(b);
+        }
+        parts.push(box);
+      }
+    }
+    if (s.type === "group") {
+      const m = SU.steps.filter(u => u && u.type === "user" && Array.isArray(u.groups) && u.groups.includes(s.name)).map(u => u.name);
+      parts.push(el("p", "pn-note", m.length ? "Members: " + m.join(", ") : "No user in this setup is in this group yet. Add it on a user."));
+    }
+    if (!T) parts.push(el("p", "pn-note", "Unknown step type. Fix it in the JSON tab or remove it."));
+    parts.push(err); showErr();
+    if (s.type === "dir" && fs) tools.append(toolBtn("+ Folder inside", () => addItem("dir", s.path)), toolBtn("+ File inside", () => addItem("file", s.path)));
+    tools.append(toolBtn("Remove from setup", () => removeStep(s), " danger"));
+  }
+  parts.push(tools);
+  exPane.replaceChildren(...parts);
+  if (focusSel) { const f = exPane.querySelector(focusSel); if (f) f.focus(); }
+}
+
+function addItem(type, at, exact) {   // exact: path for "make it a folder step"
+  let s;
+  if (type === "dir" || type === "file") {
+    let path = exact;
+    if (!path) {
+      const s0 = SU.sel, d = at || (s0 && s0.path) || (s0 && s0.step && fsStep(s0.step) && treeable(s0.step.path) &&
+        (s0.step.type === "dir" ? s0.step.path : dirOf(s0.step.path))) || "/exam";
+      path = d + "/" + freeName(n => SU.steps.some(x => fsStep(x) && under(x.path, d + "/" + n)), type === "dir" ? "new-folder" : "new-file", type === "file" ? ".txt" : "");
+    }
+    s = mkStep(type, { path }); openTo(path);
+  } else if (type === "user") {
+    let n = 1; while (SU.steps.some(x => x && x.type === "user" && x.name === "student" + String(n).padStart(2, "0"))) n++;
+    const gs = SU.steps.filter(x => x && x.type === "group" && x.name);
+    s = mkStep("user", { name: "student" + String(n).padStart(2, "0"), groups: gs.length === 1 ? [gs[0].name] : [] });
+  } else if (type === "group") {
+    s = mkStep("group", { name: freeName(n => SU.steps.some(x => x && x.type === "group" && x.name === n), "students") });
+  } else s = mkStep(type);
+  SU.steps.splice(insertIndex(SU.steps, type), 0, s);
+  SU.sel = { step: s }; SU.flash = s; markDirty(); renderTree();
+  renderPane(fsStep(s) && !exact ? '[data-f="name"]' : "input, textarea");
+  const f = exPane.querySelector('[data-f="name"]'); if (f && fsStep(s) && !exact) f.select();
+  if (matchMedia("(max-width:820px)").matches) exPane.scrollIntoView({ block: "nearest", behavior: still ? "auto" : "smooth" });
+  say(KIND[type] + " added as step " + (idxOf(s) + 1) + ".");
+}
+function removeFs(path) {
+  const n = SU.steps.filter(s => fsStep(s) && under(s.path, path)).length;
+  if (n > 1 && !confirm("Remove " + path + " and the " + (n - 1) + " other steps inside it from this setup?\n\nNothing changes on the VMs until you apply.")) return;
+  SU.steps = dropPath(SU.steps, path); SU.sel = null; markDirty(); renderTree(); renderPane();
+  say(path + " removed from the setup.");
+  const p = exNav.querySelector('[data-pick="p' + CSS.escape(dirOf(path)) + '"]') || exNav.querySelector(".tn"); if (p) p.focus();
+}
+function removeStep(s) {
+  if (s.type === "dir" && treeable(s.path) && SU.steps.some(x => x !== s && fsStep(x) && under(x.path, s.path + "/"))) return removeFs(s.path);
+  const users = s.type === "group" ? SU.steps.filter(u => u && u.type === "user" && Array.isArray(u.groups) && u.groups.includes(s.name)) : [];
+  if (users.length && confirm("Also take " + s.name + " out of the group list of " + users.length + (users.length === 1 ? " user" : " users") +
+      "?\n\nOtherwise creating " + (users.length === 1 ? "that user" : "those users") + " fails on the VMs unless the group already exists there."))
+    for (const u of users) u.groups = u.groups.filter(g => g !== s.name);
+  SU.steps.splice(idxOf(s), 1); SU.sel = null; markDirty(); renderTree(); renderPane();
+  say((KIND[s.type] || "Step") + " removed from the setup.");
+  const f = exNav.querySelector('[data-add="' + s.type + '"]') || exNav.querySelector(".tn"); if (f) f.focus();
+}
+
+exNav.addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.toggle) { const p = b.dataset.toggle; SU.open.has(p) ? SU.open.delete(p) : SU.open.add(p); renderTree(); return; }
+  if (b.dataset.add) return addItem(b.dataset.add);
+  if (b.dataset.pick) {
+    const k = b.dataset.pick; SU.sel = k[0] === "s" ? { step: SU.steps[+k.slice(1)] } : { path: k.slice(1) };
+    renderTree(); renderPane();
+    if (matchMedia("(max-width:820px)").matches) exPane.scrollIntoView({ block: "nearest", behavior: still ? "auto" : "smooth" });
+  }
+});
+exNav.addEventListener("keydown", e => {        // arrows walk the tree like a file explorer
+  const b = e.target.closest(".tn"); if (!b) return;
+  const all = [...exNav.querySelectorAll(".tn")], i = all.indexOf(b);
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); const n = all[i + (e.key === "ArrowDown" ? 1 : -1)]; if (n) n.focus(); }
+  else if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+    const c = b.parentElement.querySelector(".chev");
+    if (c && (c.getAttribute("aria-expanded") === "true") !== (e.key === "ArrowRight")) { e.preventDefault(); c.click(); }
+  }
+});
+let dragFrom = null;
+const dropRow = e => { const r = e.target.closest(".tr.fold"); return r && dragFrom && !under(r.dataset.path, dragFrom) && dirOf(dragFrom) !== r.dataset.path ? r : null; };
+exNav.addEventListener("dragstart", e => {
+  const b = e.target.closest(".tn"), r = b && b.closest(".tr");
+  if (!r || !r.dataset.path) return e.preventDefault();
+  dragFrom = r.dataset.path; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", dragFrom); r.classList.add("dragging");
+});
+exNav.addEventListener("dragover", e => { const r = dropRow(e); if (!r) return; e.preventDefault(); e.dataTransfer.dropEffect = "move"; exNav.querySelectorAll(".drop").forEach(x => x !== r && x.classList.remove("drop")); r.classList.add("drop"); });
+exNav.addEventListener("dragleave", e => { const r = e.target.closest(".tr"); if (r && !r.contains(e.relatedTarget)) r.classList.remove("drop"); });
+exNav.addEventListener("dragend", () => { dragFrom = null; exNav.querySelectorAll(".drop, .dragging").forEach(x => x.classList.remove("drop", "dragging")); });
+exNav.addEventListener("drop", e => {
+  const r = dropRow(e); if (!r) return;
+  e.preventDefault();
+  const from = dragFrom, to = r.dataset.path + "/" + baseName(from);
+  dragFrom = null; r.classList.remove("drop");
+  if (SU.steps.some(s => fsStep(s) && under(s.path, to))) return toast("Something named " + baseName(from) + " is already in " + r.dataset.path + ".");
+  movePath(SU.steps, from, to);
+  SU.open = new Set([...SU.open].map(p => under(p, from) ? to + p.slice(from.length) : p)); SU.open.add(r.dataset.path);
+  if (SU.sel && SU.sel.path && under(SU.sel.path, from)) SU.sel = { path: to + SU.sel.path.slice(from.length) };
+  markDirty(); renderTree(); renderPane(); say("Moved to " + to + ".");
+});
+
+/* views: Explorer, Steps, JSON */
+function setView(v) {
+  SU.view = v;
+  document.querySelectorAll("[data-view]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.view === v)));
+  $("#vTree").hidden = v !== "tree"; $("#vList").hidden = v !== "list"; $("#vJson").hidden = v !== "json";
+  renderEditor();
+}
+function renderEditor() {
+  if (SU.view === "tree") { renderTree(); renderPane(); }
+  else if (SU.view === "list") { renderSteps(); syncCount(); }
+  else { fillJson(); syncCount(); }
+}
+document.querySelectorAll("[data-view]").forEach(b => b.addEventListener("click", () => setView(b.dataset.view)));
+$("#suSort").addEventListener("click", () => {
+  const s = sortSteps(SU.steps);
+  if (s.every((x, i) => x === SU.steps[i])) return say("Already in standard order.");
+  SU.steps = s; markDirty(); renderSteps(); say("Steps sorted: removals, groups, users, folders, files.");
+});
+
+/* JSON: export, import, format for Claude */
+const CLAUDE_FMT = `Write an exam setup for my Exam Lock panel. Answer with JSON only, in this form:
+{"name": "...", "steps": [ ... ]}
+
+The steps run from top to bottom, as root, on every student Linux VM. 1 to 100 steps. Step types:
+{"type": "group", "name": "students"}
+{"type": "user", "name": "student01", "password": "", "groups": ["students"]}
+{"type": "dir", "path": "/exam/files", "owner": "root", "group": "students", "mode": "750"}
+{"type": "file", "path": "/exam/files/task.txt", "content": "text\\n", "owner": "root", "group": "students", "mode": "640"}
+{"type": "delete", "path": "/exam/old"}
+{"type": "user_del", "name": "student01", "remove_home": true}
+{"type": "group_del", "name": "students"}
+
+Rules:
+- Paths are absolute and below /home, /srv, /opt, /mnt, /media, /tmp, /exam or /data (never the root itself, e.g. not "/exam"). Only letters, digits, space and _ . @ + - /. No "//", "." or ".." parts, no "/" at the end.
+- Missing parent folders are created automatically.
+- owner, group and mode are optional (defaults: root, the owner's group, 755 for a dir, 644 for a file). Mode is 3 or 4 octal digits, e.g. 1777.
+- User and group names: lowercase, start with a letter or _, then letters, digits, _ or -, at most 32 characters.
+- Never use the groups root, sudo, adm, admin, wheel, shadow, disk, docker, lxd, staff or video0.
+- password may be empty (no password), at most 128 characters, no line breaks. groups: at most 20.
+- File content is plain text, at most 65536 characters.
+- To remove a home folder, use user_del with "remove_home": true, not delete.
+- Order: removals first, then groups, users, folders, files.
+
+Example:
+${JSON.stringify({ name: TEMPLATES[1].name, steps: TEMPLATES[1].steps }, null, 1)}
+
+My setup: `;
+const exportText = () => JSON.stringify({ name: $("#suName").value.trim() || SU.name, steps: SU.steps.map(clean) }, null, 2);
+function fillJson() { $("#sjText").value = exportText(); }
+function sjSay(cls, t) { const m = $("#sjMsg"); m.className = cls; m.textContent = t; }
+async function importJson(text) {
+  $("#sjErrs").replaceChildren(); sjSay("", "");
+  const r = parseImport(text);
+  if (r.error) return sjSay("bad", r.error);
+  let errors = r.hints, by = "browser";
+  try { errors = (await api("POST", "/api/setups/validate", { name: "", steps: r.steps })).errors; by = "server"; }
+  catch (x) { if (x instanceof Unauth) return; }
+  if (!discardOk()) return;
+  loadInto(null, r.name || "Imported setup", r.steps, true);
+  $("#suState").textContent = "Imported · not saved yet";
+  if (!errors.length) { setView("tree"); toast("Loaded " + SU.steps.length + (SU.steps.length === 1 ? " step" : " steps") + ". Check it, then Save."); return; }
+  sjSay("bad", "Loaded, but the " + by + " found " + errors.length + (errors.length === 1 ? " problem" : " problems") + ". Fix them before you save:");
+  $("#sjErrs").replaceChildren(...errors.map(t => {
+    const li = el("li"), m = /^step (\d+)/.exec(t), k = m ? +m[1] - 1 : -1;
+    if (k < 0 || !SU.steps[k]) { li.textContent = t; return li; }
+    const b = el("button", "linkish", t); b.type = "button";
+    b.addEventListener("click", () => {
+      const s = SU.steps[k]; SU.sel = { step: s }; SU.err = { step: s, msg: t };
+      if (fsStep(s) && treeable(s.path)) openTo(s.path);
+      setView("tree"); const f = exPane.querySelector("h4"); if (f) f.focus();
+    });
+    li.append(b); return li;
+  }));
+}
+$("#sjLoad").addEventListener("click", () => importJson($("#sjText").value));
+$("#sjFileBtn").addEventListener("click", () => $("#sjFile").click());
+$("#sjFile").addEventListener("change", async e => {
+  const f = e.target.files[0]; e.target.value = "";
+  if (!f) return;
+  if (f.size > 1024 * 1024) return sjSay("bad", "That file is larger than 1 MB: not a setup.");
+  const t = await f.text(); $("#sjText").value = t; importJson(t);
+});
+async function copyText(t, btn, label) {
+  try { await navigator.clipboard.writeText(t); btn.textContent = "Copied"; setTimeout(() => { btn.textContent = label; }, 1500); }
+  catch (_) { toast("Copy failed: select the text and copy it by hand."); }
+}
+$("#sjCopy").addEventListener("click", e => copyText(exportText(), e.currentTarget, "Copy"));
+$("#sjFmtCopy").addEventListener("click", e => copyText(CLAUDE_FMT, e.currentTarget, "Copy format for Claude"));
+$("#sjFmt").textContent = CLAUDE_FMT;
+$("#sjShow").addEventListener("click", () => { fillJson(); $("#sjErrs").replaceChildren(); sjSay("", ""); });
+$("#sjDown").addEventListener("click", () => {
+  const name = $("#suName").value.trim() || SU.name || "setup";
+  const a = el("a"); a.href = URL.createObjectURL(new Blob([exportText() + "\n"], { type: "application/json" }));
+  a.download = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") + ".json";
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+});
+
 function setDirty(d) {
   SU.dirty = d;
   const st = $("#suState"); st.textContent = d ? "Unsaved changes" : SU.id != null ? "Saved" : ""; st.classList.toggle("dirty", d);
@@ -1097,9 +1902,11 @@ function syncEdMeta() {
 }
 function loadInto(id, name, steps, dirty) {
   SU.id = id; SU.name = name;
-  SU.steps = steps.map(x => TYPES[x.type] ? mkStep(x.type, x) : { ...x });
+  SU.steps = JSON.parse(JSON.stringify(steps)).map(x => TYPES[x.type] ? mkStep(x.type, x) : x);   // own copy: templates stay untouched
+  SU.sel = null; SU.err = null; SU.open = new Set(ROOTS);
+  for (const s of SU.steps) if (fsStep(s) && treeable(s.path)) openTo(s.path + "/x");
   $("#suName").value = name; $("#suErr").textContent = "";
-  setDirty(dirty); syncEdMeta(); renderSteps(); renderList();
+  setDirty(dirty); syncEdMeta(); renderEditor(); renderList();
 }
 const discardOk = () => !SU.dirty || confirm('Discard the unsaved changes to "' + ($("#suName").value.trim() || "this setup") + '"?');
 $("#suName").addEventListener("input", markDirty);
@@ -1122,15 +1929,16 @@ function renderList() {
   }));
   $("#suNone").hidden = SU.list.length > 0;
 }
-$("#suPresets").append(...PRESETS.map(p => {
-  const b = el("button", "btn small", p.name); b.type = "button";
+$("#suPresets").append(...TEMPLATES.map(p => {
+  const li = el("li"), b = el("button", "su-item tpl"); b.type = "button";
+  b.append(el("b", null, p.name), el("small", null, p.desc));
   b.addEventListener("click", () => {
     if (!discardOk()) return;
     loadInto(null, p.name, p.steps, true);
-    $("#suState").textContent = "Preset loaded · not saved yet";
+    $("#suState").textContent = "Template loaded · not saved yet";
     $("#suName").focus();
   });
-  return b;
+  li.append(b); return li;
 }));
 $("#suNew").addEventListener("click", () => { if (discardOk()) { loadInto(null, "", [], false); $("#suName").focus(); } });
 
@@ -1142,12 +1950,20 @@ async function saveSetup() {
   try {
     const r = await api("POST", "/api/setups" + (SU.id != null ? "?id=" + encodeURIComponent(SU.id) : ""), { name, steps: SU.steps.map(clean) });
     if (r && r.id != null) SU.id = r.id;
-    SU.name = name; setDirty(false); syncEdMeta(); loadSetups();
+    SU.name = name; SU.err = null; setDirty(false); syncEdMeta(); loadSetups();
     return true;
   } catch (x) {
     if (x instanceof Unauth) return false;
     err.textContent = x.message;
-    const m = /step\s+(\d+)/i.exec(x.message), li = m && stepLi(+m[1] - 1);   // server numbers steps from 1
+    const m = /step\s+(\d+)/i.exec(x.message), k = m ? +m[1] - 1 : -1;   // server numbers steps from 1
+    if (SU.view !== "list" && SU.steps[k]) {
+      SU.err = { step: SU.steps[k], msg: x.message }; SU.sel = { step: SU.steps[k] };
+      if (fsStep(SU.steps[k]) && treeable(SU.steps[k].path)) openTo(SU.steps[k].path);
+      setView("tree"); exPane.scrollIntoView({ block: "nearest", behavior: still ? "auto" : "smooth" });
+      const h = exPane.querySelector("h4"); if (h) h.focus({ preventScroll: true });
+      return false;
+    }
+    const li = k >= 0 && stepLi(k);
     if (li) {
       li.classList.add("bad");
       const se = li.querySelector(".step-err"); se.textContent = x.message; se.hidden = false;
