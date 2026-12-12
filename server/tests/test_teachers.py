@@ -176,3 +176,17 @@ def test_app_center_adds_fixed_hosts(world):
     assert ann.get("/api/overview").json()["groups"][0]["appstore"] is True
     assert bob.get("/api/overview").json()["groups"] == []
     assert panel.ALLOW_RE.fullmatch(" ".join(hosts))   # what the agent will accept
+
+
+def test_machine_label(world):
+    admin, ann, bob, keys = world
+    enroll(ann, keys["ann"], "a1")
+    mid = ann.get("/api/overview").json()["groups"][0]["machines"][0]["id"]
+    assert ann.post(f"/api/machines/{mid}", json={"label": " Desk 12 "}, headers=J).status_code == 200
+    m = ann.get("/api/overview").json()["groups"][0]["machines"][0]
+    assert m["label"] == "Desk 12" and m["hostname"] == "a1"
+    assert ann.post(f"/api/machines/{mid}", json={"label": "<b>"}, headers=J).status_code == 400
+    assert ann.post(f"/api/machines/{mid}", json={"label": "x" * 41}, headers=J).status_code == 400
+    assert bob.post(f"/api/machines/{mid}", json={"label": "mine"}, headers=J).status_code == 404
+    assert ann.post(f"/api/machines/{mid}", json={"group": "314"}, headers=J).status_code == 200   # label kept
+    assert ann.get("/api/overview").json()["groups"][-1]["machines"][0]["label"] == "Desk 12"

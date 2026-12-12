@@ -125,7 +125,7 @@ CREATE TABLE IF NOT EXISTS groups(owner INT NOT NULL DEFAULT 0, name TEXT NOT NU
   appstore INT NOT NULL DEFAULT 0, PRIMARY KEY(owner, name));
 CREATE TABLE IF NOT EXISTS machines(id INTEGER PRIMARY KEY AUTOINCREMENT, hostname TEXT NOT NULL, os TEXT NOT NULL,
   grp TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, created REAL, last_seen REAL DEFAULT 0, state TEXT DEFAULT 'off',
-  users TEXT DEFAULT '', ip TEXT DEFAULT '', version TEXT DEFAULT '', owner INT NOT NULL DEFAULT 0, applied TEXT, UNIQUE(hostname, os));
+  users TEXT DEFAULT '', ip TEXT DEFAULT '', version TEXT DEFAULT '', owner INT NOT NULL DEFAULT 0, applied TEXT, label TEXT NOT NULL DEFAULT '', UNIQUE(hostname, os));
 CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY AUTOINCREMENT, machine_id INT NOT NULL, t REAL NOT NULL,
   kind TEXT NOT NULL, text TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS setups(id INTEGER PRIMARY KEY AUTOINCREMENT, owner INT NOT NULL DEFAULT 0, name TEXT NOT NULL, steps TEXT NOT NULL,
@@ -143,6 +143,8 @@ def migrate(c):
     cols = lambda t: [r["name"] for r in c.execute(f"PRAGMA table_info({t})")]
     if "notify" not in cols("groups"):
         c.execute("ALTER TABLE groups ADD COLUMN notify INT NOT NULL DEFAULT 0")
+    if "label" not in cols("machines"):
+        c.execute("ALTER TABLE machines ADD COLUMN label TEXT NOT NULL DEFAULT ''")
     if "applied" not in cols("machines"):
         c.execute("ALTER TABLE machines ADD COLUMN applied TEXT")
     for t in ("machines", "jobs"):
@@ -527,7 +529,7 @@ def overview(after: int = 0, uid: int = Depends(teacher)):
                 have = json.loads(m["applied"]) if m["state"] == "on" else None
                 sync = "ok" if want == have else "pending"
             by_group.setdefault(m["grp"], []).append({
-                "id": m["id"], "hostname": m["hostname"], "os": m["os"], "online": now - (m["last_seen"] or 0) < ONLINE_SECS,
+                "id": m["id"], "hostname": m["hostname"], "label": m["label"], "os": m["os"], "online": now - (m["last_seen"] or 0) < ONLINE_SECS,
                 "state": m["state"], "users": m["users"], "ip": m["ip"], "version": m["version"],
                 "last_seen": m["last_seen"], "attempts": counts.get(m["id"], 0), "sync": sync})
         sql = """SELECT e.id, e.t, e.kind, e.text, e.machine_id, m.hostname, m.grp AS grp FROM events e
@@ -589,18 +591,28 @@ def group_delete(name: str, uid: int = Depends(teacher)):
     return {"ok": True}
 
 
+LABEL_RE = re.compile(r"[^\x00-\x1f<>]{0,40}")
+
+
 class MoveIn(BaseModel):
-    group: str
+    group: Optional[str] = None   # move to this group
+    label: Optional[str] = None   # short display name, empty = none
 
 
 @app.post("/api/machines/{mid}")
 def machine_move(mid: int, body: MoveIn, uid: int = Depends(teacher)):
-    group = check_group(body.group)
+    group = check_group(body.group) if body.group is not None else None
+    label = body.label.strip() if body.label is not None else None
+    if label is not None and not LABEL_RE.fullmatch(label):
+        bad("name: up to 40 characters, no < or >")
     with db() as c:
         if not c.execute("SELECT 1 FROM machines WHERE id=? AND owner=?", (mid, uid)).fetchone():
             bad("no such machine", 404)
-        c.execute("INSERT OR IGNORE INTO groups(owner, name, updated) VALUES(?, ?, ?)", (uid, group, time.time()))
-        c.execute("UPDATE machines SET grp=? WHERE id=? AND owner=?", (group, mid, uid))
+        if group is not None:
+            c.execute("INSERT OR IGNORE INTO groups(owner, name, updated) VALUES(?, ?, ?)", (uid, group, time.time()))
+            c.execute("UPDATE machines SET grp=? WHERE id=? AND owner=?", (group, mid, uid))
+        if label is not None:
+            c.execute("UPDATE machines SET label=? WHERE id=? AND owner=?", (label, mid, uid))
     return {"ok": True}
 
 
