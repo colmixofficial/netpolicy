@@ -161,34 +161,160 @@
   @keyframes blip { 50% { opacity:.2; } }
   @media (prefers-reduced-motion: reduce) { .g-sync .wait::before { animation:none; } }
 
-  .tiles { list-style:none; margin:0; padding:.2rem 1rem 1rem; display:grid; gap:.6rem; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); }
-  @media (max-width:420px) { .tiles { grid-template-columns:repeat(2,minmax(0,1fr)); } }
-  .tile {
-    position:relative; width:100%; height:100%; display:grid; gap:.2rem; text-align:left; cursor:pointer;
-    padding:.55rem .65rem .5rem; border-radius:8px; border:2px solid; box-shadow:0 3px 0 #0007;
-    transition:transform .1s, box-shadow .1s;
+  /* fleet toolbar: summary strip, group tabs, search + filters, view switch */
+  .fleet { display:grid; gap:.75rem; margin-bottom:1rem; }
+  .sum { margin:0; display:flex; flex-wrap:wrap; align-items:center; gap:.4rem .5rem; min-height:34px; font-size:.88rem; color:var(--muted); }
+  .sum > b { font-size:.72rem; letter-spacing:.1em; text-transform:uppercase; margin-right:.25rem; overflow-wrap:anywhere; }
+  .sum .calm { color:var(--green); font-weight:600; }
+  .schip {
+    display:inline-flex; align-items:center; gap:.45rem; min-height:34px; padding:.1rem .75rem .1rem .3rem; border-radius:8px; border:2px solid;
+    background:#1c0b40; font-weight:700; cursor:pointer; box-shadow:0 3px 0 #0007; transition:transform .08s;
   }
-  .tile:hover { transform:translateY(-2px); box-shadow:0 5px 0 #0007; }
-  .tile.open { background:#0e3b2c; border-color:var(--green); }
-  .tile.locked { background:#4d0a16; border-color:#ff4d4d; }
-  .tile.off { background:#211941; border-color:var(--line); border-style:dashed; color:var(--muted); box-shadow:none; }
-  .tile .host { display:flex; align-items:center; gap:.35rem; font-family:var(--mono); font-weight:700; font-size:.92rem; min-width:0; padding-right:1.6rem; }
-  .tile .host span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .tile .os { width:16px; height:16px; flex:none; }
-  .tile .user { font-size:.82rem; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .tile .st { font-size:.72rem; font-weight:800; letter-spacing:.08em; display:flex; align-items:center; gap:.35rem; }
-  .tile .st::before { content:""; width:8px; height:8px; border-radius:2px; background:currentColor; }
-  .tile.open .st { color:var(--green); }
-  .tile.locked .st { color:#ff9a9a; }
-  .tile .pend { color:var(--yellow); font-weight:700; letter-spacing:0; }
-  .tile .syn { color:var(--yellow); font-weight:600; letter-spacing:0; opacity:.85; display:inline-flex; align-items:center; gap:.25rem; }
-  .tile .syn::before { content:""; width:6px; height:6px; border-radius:50%; background:currentColor; }
-  .tile .badge {
-    position:absolute; top:-8px; right:-6px; min-width:26px; height:26px; padding:0 .4rem; border-radius:7px;
+  .schip:hover { transform:translateY(-1px); }
+  .schip:active { transform:translateY(2px); box-shadow:0 1px 0 #0007; }
+  .schip b { min-width:1.7em; height:24px; padding:0 .35rem; border-radius:5px; display:grid; place-items:center; color:var(--dark); font-variant-numeric:tabular-nums; }
+  .schip.off { border-color:var(--line2); border-style:dashed; color:var(--muted); }
+  .schip.off b { background:var(--muted); }
+  .schip.tamper { border-color:#ff5c5c; color:#ffd0d0; }
+  .schip.tamper b { background:#ff5c5c; }
+  .schip.att { border-color:var(--yellow); color:var(--yellow); }
+  .schip.att b { background:var(--yellow); }
+
+  .tabbar { display:flex; align-items:flex-end; gap:.5rem; border-bottom:2px solid var(--line2); }
+  .tabs { display:flex; gap:.3rem; flex:1; min-width:0; overflow-x:auto; padding:5px 5px 0; margin-bottom:-2px; scrollbar-width:thin; }
+  .tab {
+    display:inline-flex; align-items:center; gap:.45rem; min-height:42px; padding:.3rem .8rem; flex:none;
+    border:2px solid var(--line); border-bottom-color:var(--line2); border-radius:9px 9px 0 0; background:#1c0b40;
+    color:var(--muted); font-weight:700; cursor:pointer; white-space:nowrap;
+  }
+  .tab:hover { color:var(--ink); border-color:var(--line2); }
+  .tab[aria-selected="true"] { background:var(--panel); color:var(--ink); border-color:var(--line2); border-bottom-color:var(--panel); box-shadow:inset 0 4px 0 var(--yellow); }
+  .tab:focus-visible { outline-offset:-3px; }
+  .tab .tl { font-family:var(--mono); }
+  .tab .tc { min-width:1.6em; padding:0 .35rem; border-radius:5px; background:#120630; color:var(--muted); font-size:.78rem; text-align:center; font-variant-numeric:tabular-nums; }
+  .tab[aria-selected="true"] .tc { background:var(--yellow); color:var(--dark); }
+  .dot { width:11px; height:11px; border-radius:2px; flex:none; background:var(--line2); }
+  .dot.d-open { background:var(--green); }
+  .dot.d-locked { background:var(--red); }
+  .dot.d-attn { background:repeating-linear-gradient(-45deg,var(--yellow) 0 2px,var(--dark) 2px 4px); box-shadow:0 0 0 1.5px var(--yellow); }
+  .dot.d-empty { background:transparent; border:1.5px dashed var(--line2); }
+  .tabbar .newg { margin-bottom:6px; flex:none; }
+
+  .fbar { display:flex; flex-wrap:wrap; align-items:center; gap:.55rem .8rem; }
+  .fsearch { position:relative; flex:1 1 220px; max-width:340px; }
+  .fsearch .input { padding-left:2.1rem; }
+  .fsearch::before { content:""; position:absolute; left:.75rem; top:50%; width:9px; height:9px; margin-top:-7px; border:2px solid var(--muted); border-radius:50%; pointer-events:none; }
+  .fsearch::after { content:""; position:absolute; left:1.45rem; top:50%; width:2px; height:7px; margin-top:2px; background:var(--muted); transform:rotate(-45deg); pointer-events:none; }
+  .fchips { display:flex; flex-wrap:wrap; gap:.3rem; }
+  .fchip { min-height:34px; padding:.1rem .75rem; border-radius:999px; border:2px solid var(--line2); background:transparent; font-weight:700; font-size:.85rem; cursor:pointer; }
+  .fchip:hover { border-color:var(--muted); }
+  .fchip[aria-pressed="true"] { background:var(--yellow); border-color:var(--yellow); color:var(--dark); }
+  .fcount { margin:0 0 0 auto; color:var(--muted); font-size:.85rem; font-weight:600; font-variant-numeric:tabular-nums; }
+  .vtoggle { display:inline-flex; border:2px solid var(--line2); border-radius:8px; overflow:hidden; }
+  .vtoggle button { display:inline-flex; align-items:center; gap:.4rem; min-height:34px; padding:.1rem .7rem; border:0; background:transparent; font-weight:700; font-size:.85rem; cursor:pointer; }
+  .vtoggle button + button { border-left:2px solid var(--line2); }
+  .vtoggle button[aria-pressed="true"] { background:var(--yellow); color:var(--dark); }
+  .vi { width:12px; height:12px; flex:none; }
+  .vi-t { background:conic-gradient(currentColor 0 0) 0 0/5px 5px no-repeat, conic-gradient(currentColor 0 0) 7px 0/5px 5px no-repeat, conic-gradient(currentColor 0 0) 0 7px/5px 5px no-repeat, conic-gradient(currentColor 0 0) 7px 7px/5px 5px no-repeat; }
+  .vi-l { background:linear-gradient(currentColor 0 0) 0 1px/12px 2px no-repeat, linear-gradient(currentColor 0 0) 0 5px/12px 2px no-repeat, linear-gradient(currentColor 0 0) 0 9px/12px 2px no-repeat; }
+  .selall { display:inline-flex; align-items:center; gap:.45rem; min-height:34px; font-size:.85rem; font-weight:600; cursor:pointer; }
+  .selall input, .pick input { width:18px; height:18px; margin:0; accent-color:var(--yellow); cursor:pointer; }
+  .selall input:disabled { cursor:default; }
+  .fempty { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem .8rem; padding:1.1rem 1rem; border:2px dashed var(--line2); border-radius:var(--r); color:var(--muted); }
+  .fempty b { color:var(--ink); }
+
+  /* machines: one builder, two looks (tiles / list); the name button stretches over the whole item */
+  .tiles { list-style:none; margin:0; padding:.2rem 1rem 1rem; display:grid; gap:.6rem; grid-template-columns:repeat(auto-fill,minmax(165px,1fr)); }
+  @media (max-width:420px) { .tiles { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+  .m { position:relative; min-width:0; border:2px solid; border-radius:8px; }
+  .m.open { background:#0e3b2c; border-color:var(--green); }
+  .m.locked { background:#4d0a16; border-color:#ff4d4d; }
+  .m.off { background:#211941; border-color:var(--line); border-style:dashed; color:var(--muted); }
+  .m-open { display:flex; align-items:center; gap:.4rem; min-width:0; padding:0; border:0; background:none; text-align:left; cursor:pointer; font-family:var(--mono); font-weight:700; font-size:.92rem; }
+  .m-open::after { content:""; position:absolute; inset:0; border-radius:6px; }
+  .m-open:focus-visible { outline:none; }
+  .m-open:focus-visible::after { outline:3px solid var(--cyan); outline-offset:3px; }
+  .m .os { width:16px; height:16px; flex:none; }
+  .m .nm { display:grid; min-width:0; line-height:1.2; }
+  .m .nm b, .m .nm small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .m .nm small { font-weight:400; font-size:.72rem; color:var(--muted); }
+  .pick { position:relative; z-index:1; display:grid; place-items:center; width:28px; height:28px; margin:-5px; cursor:pointer; }
+  .m.picked { box-shadow:0 0 0 3px var(--yellow) !important; }
+  .m .user { font-size:.82rem; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+  .m .st { font-size:.72rem; font-weight:800; letter-spacing:.08em; display:flex; flex-wrap:wrap; align-items:center; gap:.1rem .35rem; }
+  .m .st::before { content:""; width:8px; height:8px; border-radius:2px; background:currentColor; }
+  .m.open .st { color:var(--green); }
+  .m.locked .st { color:#ff9a9a; }
+  .m .pend { color:var(--yellow); font-weight:700; letter-spacing:0; }
+  .m .syn { color:var(--yellow); font-weight:600; letter-spacing:0; opacity:.85; display:inline-flex; align-items:center; gap:.25rem; }
+  .m .syn::before { content:""; width:6px; height:6px; border-radius:50%; background:currentColor; }
+  .m .seen, .m .sync { font-size:.8rem; color:var(--muted); font-variant-numeric:tabular-nums; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .m .sync.s-ok { color:var(--green); }
+  .m .sync.s-pending { color:var(--yellow); font-weight:700; }
+  .m .sync.s-unknown { color:#ffb347; }
+  .m .flags { display:flex; align-items:center; gap:.3rem; pointer-events:none; }
+  .badge {
+    min-width:26px; height:26px; padding:0 .4rem; border-radius:7px;
     background:var(--yellow); color:var(--dark); font-weight:800; font-size:.85rem; display:grid; place-items:center;
     box-shadow:2px 2px 0 #000; font-variant-numeric:tabular-nums;
   }
-  .tile.bump .badge { animation:bump .5s steps(3); }
+  .tf { padding:.15rem .4rem; border-radius:5px; background:#ff5c5c; color:var(--dark); font-size:.66rem; font-weight:800; letter-spacing:.06em; box-shadow:2px 2px 0 #000; }
+  .m.bump .badge { animation:bump .5s steps(3); }
+  .l-head { display:none; }
+
+  .v-tiles .m {
+    display:grid; grid-template-columns:auto minmax(0,1fr) auto; grid-template-areas:"pick name name" "user user user" "st st seen";
+    align-items:center; gap:.25rem .5rem; padding:.55rem .65rem .5rem .6rem; box-shadow:0 3px 0 #0007; transition:transform .1s, box-shadow .1s;
+  }
+  .v-tiles .m:hover { transform:translateY(-2px); box-shadow:0 5px 0 #0007; }
+  .v-tiles .m.off { box-shadow:none; }
+  .v-tiles .pick { grid-area:pick; }
+  .v-tiles .m-open { grid-area:name; padding-right:1.2rem; }
+  .v-tiles .user { grid-area:user; }
+  .v-tiles .st { grid-area:st; }
+  .v-tiles .seen { grid-area:seen; font-size:.72rem; }
+  .v-tiles .m:not(.off) .seen, .v-tiles .sync { display:none; }
+  .v-tiles .flags { position:absolute; top:-9px; right:-6px; z-index:1; }
+
+  .v-list .tiles { display:block; padding:0 0 .7rem; }
+  .v-list .l-head, .v-list .m {
+    display:grid; grid-template-columns:28px minmax(9rem,1.7fr) minmax(7.5rem,.9fr) minmax(5rem,1fr) 6rem 4.6rem minmax(6.5rem,.8fr);
+    align-items:center; gap:0 .75rem; padding:0 1rem 0 .55rem;
+  }
+  .v-list .l-head { padding-block:.25rem .35rem; border-left:4px solid transparent; border-bottom:2px solid var(--line); font-size:.68rem; font-weight:700; letter-spacing:.1em; text-transform:uppercase; color:var(--muted); }
+  .v-list .m { min-height:44px; border:0; border-left:4px solid; border-bottom:1px solid #4b3a8c80; border-radius:0; background:transparent; }
+  .v-list .m:hover { background:#ffffff0a; }
+  .v-list .m.locked { background:#4d0a1640; }
+  .v-list .m.off { border-left-style:dashed; }
+  .v-list .m.picked { box-shadow:inset 0 0 0 2px var(--yellow) !important; }
+  .v-list .m-open::after { border-radius:0; }
+  .v-list .m-open:focus-visible::after { outline-offset:-3px; }
+  .v-list .badge { min-width:24px; height:22px; font-size:.8rem; box-shadow:none; }
+  .v-list .tf { box-shadow:none; }
+  @container (max-width:700px) {
+    .v-list .l-head { display:none; }
+    .v-list .m { grid-template-columns:28px minmax(0,1fr) auto; grid-template-areas:"pick name st" "pick user flags"; gap:.1rem .6rem; padding-block:.4rem; }
+    .v-list .pick { grid-area:pick; } .v-list .m-open { grid-area:name; } .v-list .user { grid-area:user; }
+    .v-list .st { grid-area:st; justify-content:flex-end; } .v-list .flags { grid-area:flags; justify-content:flex-end; }
+    .v-list .seen, .v-list .sync { display:none; }
+  }
+
+  /* sticky action bar for selected machines */
+  .selbar {
+    position:sticky; bottom:.8rem; z-index:4; margin-top:1rem; display:flex; flex-wrap:wrap; align-items:center; gap:.5rem .7rem;
+    padding:.6rem .8rem .6rem 1.1rem; background:var(--dark); border:2px solid var(--yellow); border-radius:var(--r);
+    box-shadow:6px 6px 0 #000b; animation:rise .18s ease-out;
+  }
+  .selbar::before { content:""; position:absolute; left:0; top:0; bottom:0; width:8px; border-radius:7px 0 0 7px; background:var(--hazard); }
+  @keyframes rise { from { transform:translateY(14px); opacity:0; } }
+  .sb-n { font-weight:800; font-variant-numeric:tabular-nums; margin-right:.3rem; }
+  .sb-move { display:flex; gap:.35rem; align-items:center; }
+  .sb-move .input { width:13rem; min-height:34px; padding-block:.2em; }
+  .selbar .push { margin-left:auto; }
+  .selbar kbd { font-family:var(--mono); font-size:.72rem; padding:0 .3rem; border:1px solid var(--line2); border-radius:4px; color:var(--muted); }
+  .sb-msg { flex-basis:100%; margin:0; color:#ffb3c1; font-weight:600; font-size:.88rem; }
+  .sb-msg:empty { display:none; }
+  body.has-sel #toast { bottom:7rem; }
   @keyframes bump { 0%,100% { transform:scale(1); } 33% { transform:scale(1.35) rotate(-8deg); } 66% { transform:scale(1.15) rotate(6deg); } }
   .g-empty { margin:0; padding:.2rem 1rem 1rem; color:var(--muted); font-size:.9rem; display:flex; flex-wrap:wrap; align-items:center; gap:.6rem; }
 
@@ -235,7 +361,15 @@
   #feed li.k-tamper { background:#ff1f1f14; }
   #feed li.flash { animation:flash 1.6s ease-out; }
   @keyframes flash { 0%,20% { background:#ffd60a55; } 100% { background:transparent; } }
-  .feed-empty { padding:1rem; color:var(--muted); font-size:.9rem; }
+  .feed-empty { padding:1rem; color:var(--muted); font-size:.9rem; margin:0; }
+  .feed-sub { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.3rem .8rem; padding:.4rem 1rem; border-bottom:1px solid var(--line); font-size:.8rem; color:var(--muted); }
+  #feedScope { font-family:var(--mono); color:var(--ink); overflow-wrap:anywhere; }
+  .fswitch { display:inline-flex; align-items:center; gap:.45rem; font-weight:600; cursor:pointer; min-height:28px; }
+  .fswitch input { appearance:none; position:relative; flex:none; width:32px; height:19px; margin:0; border-radius:999px; border:2px solid var(--line2); background:#120630; cursor:pointer; transition:background .15s, border-color .15s; }
+  .fswitch input::before { content:""; position:absolute; top:2px; left:2px; width:11px; height:11px; border-radius:50%; background:var(--muted); transition:transform .15s; }
+  .fswitch input:checked { background:var(--cyan); border-color:var(--cyan); }
+  .fswitch input:checked::before { transform:translateX(13px); background:var(--dark); }
+  #feed li .h { cursor:default; }
 
   /* dialog */
   dialog { border:2px solid var(--line2); border-radius:12px; background:var(--panel); color:var(--ink); padding:0; width:min(420px,calc(100% - 1.5rem)); box-shadow:8px 8px 0 #000a; }
@@ -244,6 +378,9 @@
   dialog .d-in { padding:1rem 1.1rem 1.1rem; display:grid; gap:.8rem; }
   dialog h2 { margin:0; font-family:var(--mono); font-size:1.15rem; overflow-wrap:anywhere; display:flex; align-items:center; gap:.4rem; }
   dialog h2 svg { width:20px; height:20px; flex:none; }
+  dialog h2 { flex-wrap:wrap; }
+  dialog h2 .m-host { flex-basis:100%; font-weight:400; font-size:.8rem; color:var(--muted); padding-left:calc(20px + .4rem); }
+  .d-msg { margin:-.4rem 0 0; min-height:1.2em; font-size:.85rem; font-weight:600; color:var(--yellow); }
   dialog dl { margin:0; display:grid; grid-template-columns:auto 1fr; gap:.2rem .8rem; font-size:.9rem; }
   dialog dt { color:var(--muted); }
   dialog dd { margin:0; overflow-wrap:anywhere; }
@@ -663,7 +800,48 @@
   <div class="wrap">
     <main>
       <h2 class="sr">Rooms and machines</h2>
-      <div id="groups"></div>
+      <div class="fleet">
+        <p class="sum" id="sum" aria-live="polite"></p>
+        <div class="tabbar">
+          <div class="tabs" id="tabs" role="tablist" aria-label="Groups"></div>
+          <button class="btn small newg" id="toNewGroup" type="button">+ New group</button>
+        </div>
+        <div class="fbar">
+          <label class="selall"><input type="checkbox" id="selAll"> Select all shown</label>
+          <div class="fsearch">
+            <input class="input" id="fq" type="search" placeholder="Search name, hostname or user" autocomplete="off" spellcheck="false"
+                   aria-label="Search machines by name, hostname or logged-in user">
+          </div>
+          <div class="fchips" role="group" aria-label="Show machines">
+            <button class="fchip" type="button" data-f="all" aria-pressed="true">All</button>
+            <button class="fchip" type="button" data-f="offline" aria-pressed="false">Offline</button>
+            <button class="fchip" type="button" data-f="locked" aria-pressed="false">Locked</button>
+            <button class="fchip" type="button" data-f="open" aria-pressed="false">Open</button>
+            <button class="fchip" type="button" data-f="attention" aria-pressed="false" title="Has blocked attempts or a tamper alert">Attention</button>
+          </div>
+          <p class="fcount" id="fCount" aria-live="polite"></p>
+          <div class="vtoggle" role="group" aria-label="View">
+            <button type="button" data-v="tiles" aria-pressed="false"><span class="vi vi-t" aria-hidden="true"></span>Tiles</button>
+            <button type="button" data-v="list" aria-pressed="false"><span class="vi vi-l" aria-hidden="true"></span>List</button>
+          </div>
+        </div>
+      </div>
+      <div id="groups" role="tabpanel"></div>
+      <div class="fempty" id="fEmpty" hidden>
+        <span id="fEmptyText"></span>
+        <button class="btn small" type="button" id="fClear">Clear filters</button>
+      </div>
+      <div class="selbar" id="selBar" role="region" aria-label="Selected machines" hidden>
+        <span class="sb-n" id="selN"></span>
+        <form class="sb-move" id="selMove">
+          <input class="input" id="selGroup" list="groupList" maxlength="40" placeholder="Move to group…" autocomplete="off"
+                 aria-label="Move selected machines to group (a new name creates the group)" title="Letters, digits, space, _ . - (max 40). A new name creates the group.">
+          <button class="btn small yellow" type="submit">Move</button>
+        </form>
+        <button class="btn small danger" id="selRemove" type="button">Remove…</button>
+        <button class="btn small push" id="selClear" type="button">Clear selection <kbd aria-hidden="true">Esc</kbd></button>
+        <p class="sb-msg" id="selMsg" role="status"></p>
+      </div>
 
       <form class="newgroup" id="newGroup" style="margin-top:1rem">
         <label class="field">New group
@@ -695,6 +873,10 @@
         <h2 id="feedTitle"><span class="live" id="liveDot" aria-hidden="true"></span>Live feed</h2>
         <span class="stats" id="feedCount"></span>
       </div>
+      <div class="feed-sub">
+        <span><span class="sr">Feed shows: </span><span id="feedScope">All groups</span></span>
+        <label class="fswitch"><input type="checkbox" id="feedAll" role="switch"> Show all groups</label>
+      </div>
       <div class="legend" aria-hidden="true">
         <span class="k-attempt">attempt</span><span class="k-tamper">tamper</span><span class="k-state">state</span><span class="k-info">info</span>
       </div>
@@ -718,6 +900,13 @@
       <p class="m-log-empty" id="mLogEmpty" hidden>No events for this machine yet. Blocked attempts and lock changes show up here.</p>
       <p class="t-msg" id="mLogErr" role="status"></p>
     </section>
+    <form class="d-move" id="mName">
+      <label class="field">Display name
+        <input class="input" id="mLabel" maxlength="40" autocomplete="off" spellcheck="false" placeholder="e.g. PC 07 (empty: show the hostname)">
+      </label>
+      <button class="btn" type="submit">Save name</button>
+    </form>
+    <p class="d-msg" id="mMsg" role="status"></p>
     <form class="d-move" id="mMove">
       <label class="field">Move to group
         <input class="input" id="mGroup" list="groupList" maxlength="40" pattern="[A-Za-z0-9 _.\-]{1,40}" required
@@ -829,6 +1018,8 @@ function startApp() {
   $("#login").hidden = true; $("#app").hidden = false;
   lastId = 0; first = true; cards.clear(); $("#groups").replaceChildren(); $("#feed").replaceChildren();
   $("#feed").removeAttribute("aria-live");
+  tabEls.clear(); $("#tabs").replaceChildren(); $("#sum").replaceChildren(); sumKey = "";
+  sel.clear(); tamperT.clear(); byId = new Map(); tab = readHash(); syncView();
   api("GET", "/api/me").then(m => { $("#who").textContent = m.name; $("#openTeachers").hidden = !m.admin; }).catch(() => {});
   poll();
 }
@@ -844,13 +1035,14 @@ async function poll(now) {
     const j = await api("GET", "/api/overview?after=" + lastId);
     pollT = t0;
     if (lastId && j.last_id < lastId) {    // log was cleared elsewhere: start the feed over
-      lastId = 0; first = true; $("#feed").replaceChildren(); $("#feed").removeAttribute("aria-live");
+      lastId = 0; first = true; $("#feed").replaceChildren(); $("#feed").removeAttribute("aria-live"); tamperT.clear();
       again = true; return;
     }
     data = j;
     $("#lost").hidden = true; $("#liveDot").classList.remove("dead");
+    indexMachines(j.groups);
+    addEvents(j.events);           // first: tamper events mark their machines
     renderGroups(j.groups);
-    addEvents(j.events);
     lastId = j.events.length ? j.events[j.events.length - 1].id : Math.max(lastId, j.last_id);
     if (first) { first = false; $("#feed").setAttribute("aria-live", "polite"); $("#feed").setAttribute("aria-relevant", "additions"); }
   } catch (e) {
@@ -888,11 +1080,225 @@ const lockSvg = locked => {
   p.setAttribute("fill", "currentColor"); s.appendChild(p); return s;
 };
 
+/* fleet:start  (pure helpers for the machine overview; tests/test_panel_fleet.py runs this block in node) */
+function dispName(m) { return (m.label || "").trim() || m.hostname; }
+function mKind(m) { return !m.online ? "off" : m.state === "on" ? "locked" : "open"; }
+function needsAttn(m) { return !!(m.attempts || m.tamper); }
+function mRank(m) { return m.tamper ? 0 : m.attempts ? 1 : !m.online ? 2 : 3; }
+function sortMachines(ms) { return ms.slice().sort((a, b) => mRank(a) - mRank(b)); }   // stable: server order (hostname) within a rank
+function matchFilter(m, q, f) {
+  const k = mKind(m);
+  if (f === "offline" ? k !== "off" : f === "locked" ? k !== "locked" : f === "open" ? k !== "open" : f === "attention" ? !needsAttn(m) : false) return false;
+  q = (q || "").trim().toLowerCase();
+  return !q || [m.label, m.hostname, m.users].some(s => (s || "").toLowerCase().includes(q));
+}
+function groupDot(g) {                // tab status: attention beats locked/open
+  if (!g.machines.length) return "empty";
+  if (g.machines.some(m => !m.online || needsAttn(m))) return "attn";
+  return g.lock ? "locked" : "open";
+}
+function tally(ms) {
+  const t = { offline: 0, tamper: 0, attempts: 0 };
+  for (const m of ms) { if (!m.online) t.offline++; if (m.tamper) t.tamper++; t.attempts += m.attempts || 0; }
+  return t;
+}
+function seenAgo(m, now) {
+  if (m.online) return "now";
+  if (!m.last_seen) return "never";
+  const s = Math.max(0, now - m.last_seen);
+  return s < 60 ? "<1 min ago" : s < 3600 ? Math.floor(s / 60) + " min ago" : s < 86400 ? Math.floor(s / 3600) + " h ago" : Math.floor(s / 86400) + " d ago";
+}
+/* fleet:end */
+
+/* ---------- fleet view state: tab (URL hash), search, filter, view, selection ---------- */
+const VKEY = "examlock.view";
+let view = null;
+try { view = localStorage.getItem(VKEY); } catch (_) {}
+if (view !== "tiles" && view !== "list") view = null;     // decided on the first overview: List above 8 machines
+let tab = readHash(), fq = "", ff = "all", feedAll = false, shownIds = new Set(), sumKey = "", tabSeq = 0, byId = new Map();
+const sel = new Set(), tabEls = new Map();
+// shortcut: tamper is known only from events this page has loaded (last 100 + new ones); add a per-machine count to /api/overview to make it exact
+const tamperT = new Map();            // machine id -> time of its latest tamper event
+function readHash() { let h = location.hash.slice(1); try { h = decodeURIComponent(h); } catch (_) { h = ""; } return /^all$/i.test(h) ? "" : h; }
+function curTab() { return tab && cards.has(tab) ? tab : ""; }   // a hash naming no group shows All
+function filtering() { return !!fq.trim() || ff !== "all"; }
+const setText = (n, t) => { if (n.textContent !== t) n.textContent = t; };
+function indexMachines(groups) {
+  byId = new Map();
+  for (const g of groups) for (const m of g.machines) { m.grp = g.name; byId.set(m.id, m); }
+  for (const id of sel) if (!byId.has(id)) sel.delete(id);
+}
+function rerender() { if (data) renderGroups(data.groups); }
+function syncView() {
+  syncTabs(); applyFilter(); renderSummary(); syncSel(); syncFeedMeta();
+  document.querySelectorAll(".vtoggle [data-v]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.v === view)));
+}
+
+const DOT_TXT = { attn: "needs attention", locked: "locked", open: "open", empty: "empty" };
+function renderTabs(groups) {
+  const bar = $("#tabs"), all = groups.flatMap(g => g.machines), keep = new Set();
+  const items = [["", "All", groupDot({ machines: all, lock: groups.length > 0 && groups.every(g => g.lock) }), all.length]]
+    .concat(groups.map(g => [g.name, g.name, groupDot(g), g.machines.length]));
+  items.forEach(([key, label, dot, n], i) => {
+    keep.add(key);
+    let t = tabEls.get(key);
+    if (!t) {
+      t = el("button", "tab"); t.type = "button"; t.id = "tab-" + (++tabSeq); t.dataset.key = key;
+      t.setAttribute("role", "tab"); t.setAttribute("aria-controls", "groups");
+      const dt = el("span", "dot"), tc = el("span", "tc"); tc.setAttribute("aria-hidden", "true");
+      t.append(dt, el("span", "tl", label), tc, el("span", "sr"));
+      t.addEventListener("click", () => setTab(key));
+      tabEls.set(key, t);
+    }
+    if (bar.children[i] !== t) bar.insertBefore(t, bar.children[i] || null);
+    const [dt, , tc, sr] = t.children;
+    dt.className = "dot d-" + dot; setText(tc, String(n)); setText(sr, ", " + nMach(n) + ", " + DOT_TXT[dot]);
+  });
+  for (const [k, t] of tabEls) if (!keep.has(k)) { t.remove(); tabEls.delete(k); }
+}
+function syncTabs() {
+  const cur = curTab();
+  for (const [k, t] of tabEls) { const on = k === cur; t.setAttribute("aria-selected", String(on)); t.tabIndex = on ? 0 : -1; }
+  const t = tabEls.get(cur); if (t) $("#groups").setAttribute("aria-labelledby", t.id);
+}
+function setTab(key, focusIt) {
+  if (key !== curTab()) sel.clear();       // a selection never reaches into a group you cannot see
+  tab = key;
+  history.replaceState(null, "", key ? "#" + encodeURIComponent(key) : location.pathname + location.search);
+  syncView();
+  if (focusIt && tabEls.get(key)) tabEls.get(key).focus();
+}
+$("#tabs").addEventListener("keydown", e => {
+  const list = [...$("#tabs").children], i = list.indexOf(document.activeElement);
+  const j = i < 0 ? null : { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: list.length - 1 }[e.key];
+  if (j == null) return;
+  e.preventDefault();
+  setTab(list[(j + list.length) % list.length].dataset.key, true);
+});
+window.addEventListener("hashchange", () => { const h = readHash(); if (h !== tab) { if (h !== curTab()) sel.clear(); tab = h; syncView(); } });
+$("#toNewGroup").addEventListener("click", () => {
+  const i = $("#newGroupName"); i.scrollIntoView({ block: "center", behavior: still ? "auto" : "smooth" }); i.focus({ preventScroll: true });
+});
+
+const FLABEL = { offline: "Offline", locked: "Locked", open: "Open", attention: "Attention" };
+function applyFilter() {
+  const cur = curTab(), fil = filtering();
+  let shown = 0, total = 0; shownIds = new Set();
+  for (const [name, c] of cards) {
+    const inTab = !cur || cur === name;
+    let n = 0;
+    for (const li of c.list.children) {
+      const m = byId.get(+li.dataset.id), ok = !!m && matchFilter(m, fq, ff);
+      if (li.hidden === ok) li.hidden = !ok;
+      if (ok) { n++; if (inTab) shownIds.add(m.id); }
+    }
+    if (inTab) { total += c.list.children.length; shown += n; }
+    c.root.hidden = !inTab || (!cur && fil && n === 0);
+    c.list.hidden = c.lh.hidden = n === 0;
+  }
+  setText($("#fCount"), fil ? shown + " of " + nMach(total) : nMach(total));
+  $("#fEmpty").hidden = !(fil && shown === 0 && total > 0);
+  const what = [fq.trim() && "“" + fq.trim() + "”", ff !== "all" && FLABEL[ff]].filter(Boolean).join(" + ");
+  setText($("#fEmptyText"), "No machines match " + what + (cur ? " in " + cur : "") + ".");
+}
+function setFilter(f) {
+  ff = f;
+  document.querySelectorAll(".fchip").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.f === ff)));
+  syncView();
+}
+document.querySelectorAll(".fchip").forEach(b => b.addEventListener("click", () => setFilter(b.dataset.f)));
+$("#fq").addEventListener("input", e => { fq = e.target.value; syncView(); });
+$("#fClear").addEventListener("click", () => { fq = ""; $("#fq").value = ""; setFilter("all"); $("#fq").focus(); });
+document.querySelectorAll(".vtoggle [data-v]").forEach(b => b.addEventListener("click", () => {
+  view = b.dataset.v; try { localStorage.setItem(VKEY, view); } catch (_) {}
+  rerender(); syncView();
+}));
+
+function renderSummary() {
+  const cur = curTab(), ms = [...byId.values()].filter(m => !cur || m.grp === cur), t = tally(ms);
+  const key = JSON.stringify([cur, ms.length, t]);
+  if (key === sumKey) return;
+  sumKey = key;
+  const box = $("#sum"), had = box.contains(document.activeElement) ? document.activeElement.dataset.k : null;
+  const chip = (k, n, label, f, what) => {
+    const b = el("button", "schip " + k); b.type = "button"; b.dataset.k = k;
+    b.append(el("b", null, String(n)), label);
+    b.setAttribute("aria-label", n + " " + label + ". Show only " + what);
+    b.addEventListener("click", () => setFilter(f));
+    return b;
+  };
+  const parts = [];
+  if (t.offline) parts.push(chip("off", t.offline, "offline", "offline", "offline machines"));
+  if (t.tamper) parts.push(chip("tamper", t.tamper, "tamper", "attention", "machines that need attention"));
+  if (t.attempts) parts.push(chip("att", t.attempts, t.attempts === 1 ? "attempt" : "attempts", "attention", "machines that need attention"));
+  box.replaceChildren(el("b", null, cur ? "Group " + cur : "All groups"),
+    ...(parts.length ? parts : [el("span", "calm", ms.length ? "✓ All online · no attempts · no tamper" : "No machines yet")]));
+  const f = had && box.querySelector('[data-k="' + had + '"]'); if (f) f.focus();
+}
+
+function syncSel() {
+  for (const c of cards.values()) for (const li of c.list.children) {
+    const on = sel.has(+li.dataset.id), cb = li.querySelector(".pick input");
+    if (cb.checked !== on) cb.checked = on;
+    li.classList.toggle("picked", on);
+  }
+  let hid = 0; for (const id of sel) if (!shownIds.has(id)) hid++;
+  const n = sel.size, inView = n - hid, sa = $("#selAll"), bar = $("#selBar");
+  sa.disabled = !shownIds.size;
+  sa.checked = shownIds.size > 0 && inView === shownIds.size;
+  sa.indeterminate = inView > 0 && inView < shownIds.size;
+  if (!n && bar.contains(document.activeElement)) (sa.disabled ? $("#fq") : sa).focus();
+  bar.hidden = !n; document.body.classList.toggle("has-sel", n > 0);
+  setText($("#selN"), n ? n + " selected" + (hid ? " (" + hid + " hidden by filters)" : "") : "");
+  if (!n) $("#selMsg").textContent = "";
+}
+$("#selAll").addEventListener("change", e => { for (const id of shownIds) e.target.checked ? sel.add(id) : sel.delete(id); syncSel(); });
+$("#selClear").addEventListener("click", () => { sel.clear(); syncSel(); });
+document.addEventListener("keydown", e => {
+  if (e.key !== "Escape" || e.defaultPrevented || !sel.size || document.querySelector("dialog[open]")) return;
+  if (e.target.closest && e.target.closest(".allow, #fq")) return;    // those use Esc for themselves
+  sel.clear(); syncSel();
+});
+async function bulk(work, verb, where) {    // one request per machine; failures stay selected so they can be retried
+  const ids = [...sel], fails = [], msg = $("#selMsg");
+  const ctl = [...$("#selBar").querySelectorAll("button, input")];
+  ctl.forEach(x => { x.disabled = true; }); msg.textContent = verb + " " + nMach(ids.length) + "…";
+  try {
+    for (const id of ids) {
+      try { await work(id); sel.delete(id); }
+      catch (e) {
+        if (e instanceof Unauth) return;
+        const m = byId.get(id); fails.push((m ? dispName(m) : "#" + id) + " (" + (e.message || "failed") + ")");
+      }
+    }
+  } finally { ctl.forEach(x => { x.disabled = false; }); }
+  const ok = ids.length - fails.length;
+  msg.textContent = fails.length ? verb + " " + ok + " of " + nMach(ids.length) + where + ". Failed: " + fails.join(", ") + ". They stay selected." : "";
+  if (!fails.length) toast(verb + " " + nMach(ok) + where + ".");
+  syncSel(); poll(true);
+  return !fails.length;
+}
+$("#selMove").addEventListener("submit", async e => {
+  e.preventDefault();
+  const n = $("#selGroup").value.trim();
+  if (!NAME_RE.test(n)) { $("#selMsg").textContent = "Group name: letters, digits, space, _ . - (max 40), not \"all\"."; $("#selGroup").focus(); return; }
+  if (await bulk(id => api("POST", "/api/machines/" + id, { group: n }), "Moved", " to " + n)) $("#selGroup").value = "";
+});
+$("#selRemove").addEventListener("click", () => {
+  const names = [...sel].map(id => byId.get(id)).filter(Boolean).map(dispName);
+  if (!confirm("Remove " + nMach(sel.size) + " from the panel?\n\n" + names.slice(0, 15).join(", ") + (names.length > 15 ? ", …" : "")
+      + "\n\nThey disappear from the panel and no longer get lock changes.")) return;
+  bulk(id => api("DELETE", "/api/machines/" + id), "Removed", " from the panel");
+});
+
 /* ---------- groups ---------- */
 function renderGroups(groups) {
   const box = $("#groups"), seen = new Set();
   let online = 0, locked = 0, total = 0, attempts = 0;
+  if (!view) view = byId.size > 8 ? "list" : "tiles";
+  box.className = "v-" + view;
   groups.forEach((g, i) => {
+    for (const m of g.machines) m.tamper = (tamperT.get(m.id) ?? -1) >= (g.lock_since || 0);
     seen.add(g.name);
     let c = cards.get(g.name);
     if (!c) { c = buildCard(g.name); cards.set(g.name, c); }
@@ -914,8 +1320,9 @@ function renderGroups(groups) {
   renderCmds();
   window.anyLocked = groups.some(g => g.lock);
   if (!$("#setups").hidden) syncRunGroups();
+  renderTabs(groups); syncView();
   if (current) {
-    const m = groups.flatMap(g => g.machines.map(x => ({ ...x, grp: g.name }))).find(x => x.id === current.id);
+    const m = byId.get(current.id);
     if (m) { current = m; fillDialog(); }
   }
 }
@@ -946,12 +1353,14 @@ function buildCard(name) {
   const sy = el("p", "g-sync"); sy.setAttribute("aria-live", "polite");
   opts.append(tg, al, sy);
 
-  const tiles = el("ul", "tiles"); tiles.setAttribute("aria-label", "Machines in " + name);
+  const lh = el("div", "l-head"); lh.setAttribute("aria-hidden", "true");
+  for (const t of ["", "Machine", "Status", "User", "Last seen", "Attempts", "Settings"]) lh.append(el("span", null, t));
+  const list = el("ul", "tiles"); list.setAttribute("aria-label", "Machines in " + name);
   const empty = el("div", "g-empty"); const del = el("button", "btn small danger", "Delete group"); del.type = "button";
   empty.append(el("span", null, "No machines in this group."), del);
-  root.append(head, opts, tiles, empty);
+  root.append(head, opts, lh, list, empty);
 
-  const c = { root, name, count, lock, knob, lb, ls, cb, nb, ab, ai, al, hint, sy, tiles, empty, sig: "", g: null, savedAt: 0, syncKey: "" };
+  const c = { root, name, count, lock, knob, lb, ls, cb, nb, ab, ai, al, hint, sy, lh, list, empty, sig: "", g: null, savedAt: 0, syncKey: "" };
   // a setting the machines enforce changed: show "waiting" until an overview that started after the save says otherwise
   const send = body => act(async () => { await api("POST", gpath(name), body); c.savedAt = Date.now(); if (c.g) renderSync(c, c.g); });
 
@@ -1024,37 +1433,58 @@ function updateCard(c, g) {
   c.empty.hidden = g.machines.length > 0;
   c.g = g; renderSync(c, g);
 
-  const sig = JSON.stringify([g.lock, g.machines.map(m => [m.id, m.hostname, m.os, m.online, m.state, m.users, m.attempts, m.sync])]);
-  if (sig === c.sig) return;
-  const prevAtt = new Map([...c.tiles.querySelectorAll(".tile")].map(t => [t.dataset.id, +t.dataset.att]));
-  const focusId = c.tiles.contains(document.activeElement) ? document.activeElement.dataset.id : null;
-  c.sig = sig;
-  c.tiles.replaceChildren(...g.machines.map(m => {
-    const li = el("li"), b = el("button", "tile");
-    b.type = "button"; b.dataset.id = m.id; b.dataset.att = m.attempts || 0;
-    const kind = !m.online ? "off" : m.state === "on" ? "locked" : "open";
-    b.classList.add(kind);
-    const user = (m.users || "").trim();
-    const host = el("span", "host"); host.append(osIcon(m.os), el("span", null, m.hostname));
-    const st = el("span", "st", kind === "off" ? "OFFLINE" : kind === "locked" ? "LOCKED" : "OPEN");
-    const lockPend = m.online && (m.state === "on") !== g.lock;
-    if (lockPend) st.append(el("span", "pend", g.lock ? "→ locking…" : "→ unlocking…"));
-    else if (m.sync === "pending") st.append(el("span", "syn", "applying"));
-    b.append(host, el("span", "user", user || "no user"), st);
-    if (m.attempts) {
-      const bd = el("span", "badge", String(m.attempts)); b.append(bd);
-      const before = prevAtt.get(String(m.id));
-      if (before != null && m.attempts > before) b.classList.add("bump");
-    }
-    b.title = m.hostname + (user ? " · " + user : "") + " · " + (m.os === "windows" ? "Windows" : "Linux");
-    b.setAttribute("aria-label", m.hostname + ", " + (m.os === "windows" ? "Windows" : "Linux") + ", " +
-      (kind === "off" ? "offline" : kind === "locked" ? "locked" : "open") + (user ? ", user " + user : "") +
-      (m.attempts ? ", " + m.attempts + (m.attempts === 1 ? " attempt" : " attempts") : "") +
-      (m.sync === "pending" ? ", settings not applied yet" : "") + ". Open for its log, to move or remove.");
-    b.addEventListener("click", () => openDialog({ ...m, grp: g.name }, b));
-    li.append(b); return li;
-  }));
-  if (focusId) { const f = c.tiles.querySelector('[data-id="' + CSS.escape(focusId) + '"]'); if (f) f.focus(); }
+  const now = (data && data.now) || Date.now() / 1000;
+  const ms = sortMachines(g.machines);
+  const sig = JSON.stringify([view, g.lock, ms.map(m => [m.id, m.label, m.hostname, m.os, m.online, m.state, m.users, m.attempts, m.sync, m.tamper])]);
+  if (sig !== c.sig) {
+    const prevAtt = new Map([...c.list.children].map(li => [li.dataset.id, +li.dataset.att]));
+    const a = document.activeElement, fli = c.list.contains(a) ? a.closest("li") : null;
+    const focus = fli && [fli.dataset.id, a.classList.contains("m-open") ? ".m-open" : ".pick input"];
+    c.sig = sig;
+    c.list.replaceChildren(...ms.map(m => machineItem(m, g, prevAtt, now)));
+    if (focus) { const f = c.list.querySelector('[data-id="' + CSS.escape(focus[0]) + '"] ' + focus[1]); if (f) f.focus(); }
+  } else {
+    for (const s of c.list.querySelectorAll("[data-seen]")) { const m = byId.get(+s.dataset.seen); if (m) setText(s, seenAgo(m, now)); }
+  }
+}
+
+const SYNC_SHORT = { ok: "✓ applied", pending: "waiting…", unknown: "old agent", offline: "when back", "n/a": "lock only" };
+function machineItem(m, g, prevAtt, now) {
+  const kind = mKind(m), name = dispName(m), user = (m.users || "").trim(), osName = m.os === "windows" ? "Windows" : "Linux";
+  const li = el("li", "m " + kind); li.dataset.id = m.id; li.dataset.att = m.attempts || 0;
+  if (needsAttn(m)) li.classList.add("attn");
+
+  const pick = el("label", "pick"), cb = el("input"); cb.type = "checkbox"; cb.checked = sel.has(m.id);
+  cb.setAttribute("aria-label", "Select " + name);
+  cb.addEventListener("change", () => { if (cb.checked) sel.add(m.id); else sel.delete(m.id); syncSel(); });
+  pick.append(cb);
+
+  const b = el("button", "m-open"); b.type = "button";
+  const nm = el("span", "nm"); nm.append(el("b", null, name));
+  if (name !== m.hostname) nm.append(el("small", null, m.hostname));
+  b.append(osIcon(m.os), nm);
+  b.title = m.hostname + (user ? " · " + user : "") + " · " + osName;
+  const status = kind === "off" ? "offline" : kind === "locked" ? "locked" : "open";
+  b.setAttribute("aria-label", name + (name !== m.hostname ? " (" + m.hostname + ")" : "") + ", " + osName + ", " + status +
+    (user ? ", user " + user : "") + (m.attempts ? ", " + m.attempts + (m.attempts === 1 ? " attempt" : " attempts") : "") +
+    (m.tamper ? ", tamper alert" : "") + (m.sync === "pending" ? ", settings not applied yet" : "") + ". Open for its log, name, group.");
+  b.addEventListener("click", () => openDialog(byId.get(m.id) || m, b));
+
+  const st = el("span", "st", status.toUpperCase());
+  const lockPend = m.online && (m.state === "on") !== g.lock;
+  if (lockPend) st.append(el("span", "pend", g.lock ? "→ locking…" : "→ unlocking…"));
+  else if (m.sync === "pending") st.append(el("span", "syn", "applying"));
+
+  const seen = el("span", "seen", seenAgo(m, now)); seen.dataset.seen = m.id;
+  const flags = el("span", "flags");
+  if (m.tamper) flags.append(el("span", "tf", "TAMPER"));
+  if (m.attempts) {
+    flags.append(el("span", "badge", String(m.attempts)));
+    const before = prevAtt.get(String(m.id));
+    if (before != null && m.attempts > before) li.classList.add("bump");
+  }
+  li.append(pick, b, st, el("span", "user", user || "no user"), seen, flags, el("span", "sync s-" + m.sync, SYNC_SHORT[m.sync] || "?"));
+  return li;
 }
 
 /* ---------- all on / off / log ---------- */
@@ -1065,14 +1495,14 @@ $("#allOff").addEventListener("click", () => {
 $("#clearLog").addEventListener("click", () => {
   if (confirm("Clear the whole event log? Export the CSV first if you need it.")) act(async () => {
     await api("POST", "/api/events/clear", {});
-    lastId = 0; first = true; $("#feed").replaceChildren(); $("#feed").removeAttribute("aria-live"); syncFeedMeta();
+    lastId = 0; first = true; $("#feed").replaceChildren(); $("#feed").removeAttribute("aria-live"); tamperT.clear(); syncFeedMeta();
   });
 });
 $("#newGroup").addEventListener("submit", e => {
   e.preventDefault();
   const n = $("#newGroupName").value.trim();
   if (!NAME_RE.test(n)) { toast("Group name: letters, digits, space, _ . - (max 40), not \"all\"."); return; }
-  act(async () => { await api("POST", gpath(n), {}); $("#newGroupName").value = ""; });
+  act(async () => { await api("POST", gpath(n), {}); $("#newGroupName").value = ""; setTab(n); });   // shows once the group arrives
 });
 
 /* ---------- feed ---------- */
@@ -1083,8 +1513,12 @@ function addEvents(evs) {
   const feed = $("#feed"); let newAttempts = 0;
   for (const e of evs) {
     const kind = TAG[e.kind] ? e.kind : "info";
-    const li = el("li", "k-" + kind);
-    const line = el("div"); line.append(el("span", "h", e.hostname || "?"), " · ", el("span", "tx", e.text || ""));
+    const li = el("li", "k-" + kind), m = byId.get(e.machine_id);
+    li.dataset.mid = e.machine_id; li.dataset.grp = e.grp || "";
+    if (kind === "tamper") tamperT.set(e.machine_id, Math.max(tamperT.get(e.machine_id) ?? 0, e.t));
+    // shortcut: the name is fixed when the event arrives; a later rename shows on new events only
+    const h = el("span", "h", m ? dispName(m) : e.hostname || "?"); h.title = e.hostname || "";
+    const line = el("div"); line.append(h, " · ", el("span", "tx", e.text || ""));
     li.append(el("span", "tag", TAG[kind]), line, el("span", "tm", hhmm(e.t) + (e.grp ? " · " + e.grp : "")));
     if (!first && kind === "attempt") { li.classList.add("flash"); newAttempts++; }
     feed.prepend(li);
@@ -1093,11 +1527,22 @@ function addEvents(evs) {
   if (newAttempts) { alarmUntil = performance.now() + 4000; beep(Math.min(newAttempts, 3)); if (still) drawBots(0); }
   syncFeedMeta();
 }
-function syncFeedMeta() {
-  const n = $("#feed").children.length;
-  $("#feedEmpty").hidden = n > 0;
-  $("#feedCount").textContent = n ? n + (n === 1 ? " event" : " events") : "";
+function feedShows(li, cur, fil) {   // follows the machine's current group, so moved machines move with it
+  const id = +li.dataset.mid, m = byId.get(id), g = m ? m.grp : li.dataset.grp;
+  return (!cur || g === cur) && (!fil || shownIds.has(id));
 }
+function syncFeedMeta() {             // the feed follows the tab and filters unless "Show all groups" is on
+  const feed = $("#feed"), cur = curTab(), fil = filtering(), all = feed.children.length;
+  let n = 0;
+  for (const li of feed.children) { const v = feedAll || feedShows(li, cur, fil); if (li.hidden === v) li.hidden = !v; if (v) n++; }
+  const scope = feedAll || (!cur && !fil) ? "All groups" : (cur ? "Group " + cur : "All groups") + (fil ? ", filtered" : "");
+  setText($("#feedScope"), scope);
+  $("#feedEmpty").hidden = n > 0;
+  setText($("#feedEmpty"), all ? "No events for " + (fil ? "the machines shown" : "this group") + " yet. Switch on “Show all groups” to see the other " + all + "."
+                               : "Nothing yet. Blocked attempts and lock changes appear here.");
+  setText($("#feedCount"), !all ? "" : n === all ? all + (all === 1 ? " event" : " events") : n + " of " + all + " events");
+}
+$("#feedAll").addEventListener("change", e => { feedAll = e.target.checked; syncFeedMeta(); });
 
 /* ---------- sound ---------- */
 let audio = null;
@@ -1163,6 +1608,7 @@ document.querySelectorAll("[data-copy]").forEach(b => b.addEventListener("click"
 const dlg = $("#mdlg"); let opener = null;
 function openDialog(m, from) {
   current = m; opener = from; fillDialog();
+  $("#mLabel").value = m.label || ""; $("#mMsg").textContent = "";     // set once: fillDialog runs every poll
   $("#mGroup").value = "";
   $("#mGroup").placeholder = m.grp;
   const ul = $("#mLog"); ul.replaceChildren(); delete ul.dataset.key; ul.hidden = false;
@@ -1201,9 +1647,11 @@ async function loadLog() {
 $("#mLogRefresh").addEventListener("click", loadLog);
 function fillDialog() {
   const m = current;
-  const t = $("#mTitle"); t.replaceChildren(osIcon(m.os), el("span", null, m.hostname));
+  const t = $("#mTitle"), name = dispName(m); t.replaceChildren(osIcon(m.os), el("span", null, name));
+  if (name !== m.hostname) t.append(el("small", "m-host", m.hostname));
   const rows = [
-    ["Group", m.grp], ["Status", !m.online ? "offline" : m.state === "on" ? "locked" : "open"],
+    ["Hostname", m.hostname], ["Group", m.grp], ["Status", !m.online ? "offline" : m.state === "on" ? "locked" : "open"],
+    ["Last seen", seenAgo(m, (data && data.now) || Date.now() / 1000)],
     ["User", (m.users || "").trim() || "none"], ["System", m.os === "windows" ? "Windows" : "Linux"],
     ["IP", m.ip || "?"], ["Agent", m.version || "?"], ["Attempts", String(m.attempts || 0) + " since lock on"],
     ["Settings", SYNC[m.sync] || "?"],
@@ -1212,7 +1660,13 @@ function fillDialog() {
 }
 const SYNC = { ok: "✓ Applied", pending: "Waiting (usually under 10 s)", unknown: "Old agent: cannot confirm, re-run connect on it",
                offline: "Offline: applies when back", "n/a": "n/a (Windows: lock only)" };
-dlg.addEventListener("close", () => { clearInterval(logT); current = null; if (opener && opener.isConnected) opener.focus(); else { const f = document.querySelector('.tile'); if (f) f.focus(); } });
+dlg.addEventListener("close", () => {
+  const id = current && current.id; clearInterval(logT); current = null;
+  if (opener && opener.isConnected) return opener.focus();
+  // the list was rebuilt while the dialog was open: same machine if it is still shown, else the first one
+  const f = document.querySelector('.m[data-id="' + id + '"]:not([hidden]) .m-open') || document.querySelector(".m:not([hidden]) .m-open");
+  if (f) f.focus();
+});
 $("#mClose").addEventListener("click", () => dlg.close());
 $("#mMove").addEventListener("submit", async e => {
   e.preventDefault();
@@ -1223,8 +1677,18 @@ $("#mMove").addEventListener("submit", async e => {
 });
 $("#mRemove").addEventListener("click", async () => {
   const m = current;
-  if (!confirm("Remove " + m.hostname + " from the panel? It disappears from the panel and no longer gets lock changes.")) return;
+  if (!confirm("Remove " + dispName(m) + (m.label ? " (" + m.hostname + ")" : "") + " from the panel? It disappears from the panel and no longer gets lock changes.")) return;
   if (await act(() => api("DELETE", "/api/machines/" + m.id))) dlg.close();
+});
+$("#mName").addEventListener("submit", async e => {
+  e.preventDefault();
+  const v = $("#mLabel").value.trim(), id = current.id, msg = $("#mMsg");
+  if (/[\x00-\x1f<>]/.test(v)) { msg.textContent = "Display name: up to 40 characters, no < or >."; return; }
+  try {
+    await api("POST", "/api/machines/" + id, { label: v });
+    msg.textContent = v ? "Saved. Shown as " + v + "." : "Cleared. The hostname is shown.";
+    poll(true);
+  } catch (x) { if (!(x instanceof Unauth)) msg.textContent = x.message || "Request failed"; }
 });
 
 /* ---------- teachers dialog (admin only; the server answers 403 to anyone else) ---------- */
