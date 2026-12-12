@@ -180,6 +180,23 @@ def test_setup_validation(c):
     assert c.post("/api/setups", json={"name": "ok", "steps": GOOD}, headers=J).status_code == 200
 
 
+def test_setup_validate_lists_every_error(c):
+    assert c.post("/api/setups/validate", json={"name": "", "steps": GOOD}, headers=J).status_code == 401
+    login(c)
+    v = lambda steps: c.post("/api/setups/validate", json={"name": "", "steps": steps}, headers=J).json()["errors"]
+    assert v(GOOD) == []
+    assert v([BAD_STEPS[0], GOOD[0], BAD_STEPS[1]]) == [f"step 1: {_err(BAD_STEPS[0])}", f"step 3: {_err(BAD_STEPS[1])}"]
+    assert v([]) == ["1 to 100 steps required"] and v("x") == ["1 to 100 steps required"]
+    assert c.get("/api/setups").json() == []                    # nothing saved
+
+
+def _err(st):
+    try:
+        panel.validate_step(st)
+    except ValueError as e:
+        return str(e)
+
+
 def test_setup_job_flow(c):
     login(c)
     t1 = enroll(c, "pc1")["token"]; t2 = enroll(c, "pc2")["token"]; enroll(c, "winpc", "windows")

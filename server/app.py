@@ -491,6 +491,26 @@ def setup_save(body: SetupIn, id: Optional[int] = None):
     return {"id": id}
 
 
+@app.post("/api/setups/validate", dependencies=[Depends(teacher)])
+def setup_validate(body: SetupIn):
+    """Import check: every step error at once ("step N: ..."), with the same rules as save. Saves nothing."""
+    steps, errors = body.steps, []
+    if not isinstance(steps, list) or not steps or len(steps) > MAX_STEPS:
+        errors.append(f"1 to {MAX_STEPS} steps required")
+    else:
+        for i, st in enumerate(steps, 1):
+            try:
+                validate_step(st)
+            except ValueError as e:
+                errors.append(f"step {i}: {e}")
+    if not errors:
+        try:
+            validate_steps(steps)
+        except HTTPException as e:
+            errors.append(e.detail)
+    return {"errors": errors}
+
+
 @app.delete("/api/setups/{sid}", dependencies=[Depends(teacher)])
 def setup_delete(sid: int):
     with db() as c:
