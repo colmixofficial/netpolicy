@@ -935,7 +935,9 @@ function buildCard(name) {
   sl.append(cb, "STRICT", el("small", null, "block all other ports too"));
   const nl = el("label", "strict"), nb = el("input"); nb.type = "checkbox";
   nl.append(nb, "NOTIFY", el("small", null, "on-screen notice when the lock turns on or off"));
-  tg.append(sl, nl);
+  const abl = el("label", "strict"), ab = el("input"); ab.type = "checkbox";
+  abl.append(ab, "APP CENTER", el("small", null, "keep Ubuntu Software (snap store, apt) reachable"));
+  tg.append(sl, nl, abl);
   const al = el("label", "field allow"), ai = el("input", "input");
   ai.type = "text"; ai.placeholder = "e.g. moodle.lu edulabo.lu"; ai.autocomplete = "off"; ai.spellcheck = false;
   ai.setAttribute("enterkeyhint", "done");
@@ -949,7 +951,7 @@ function buildCard(name) {
   empty.append(el("span", null, "No machines in this group."), del);
   root.append(head, opts, tiles, empty);
 
-  const c = { root, name, count, lock, knob, lb, ls, cb, nb, ai, al, hint, sy, tiles, empty, sig: "", g: null, savedAt: 0, syncKey: "" };
+  const c = { root, name, count, lock, knob, lb, ls, cb, nb, ab, ai, al, hint, sy, tiles, empty, sig: "", g: null, savedAt: 0, syncKey: "" };
   // a setting the machines enforce changed: show "waiting" until an overview that started after the save says otherwise
   const send = body => act(async () => { await api("POST", gpath(name), body); c.savedAt = Date.now(); if (c.g) renderSync(c, c.g); });
 
@@ -960,6 +962,7 @@ function buildCard(name) {
     lock.removeAttribute("aria-busy");
   });
   cb.addEventListener("change", () => send({ strict: cb.checked }));
+  ab.addEventListener("change", () => send({ appstore: ab.checked }));
   nb.addEventListener("change", () => act(() => api("POST", gpath(name), { notify: nb.checked })));
   let savedT = 0;
   const save = async () => {
@@ -1012,6 +1015,7 @@ function updateCard(c, g) {
   if (c.lock.getAttribute("aria-busy") !== "true") setLock(c, g.lock);
   c.cb.checked = g.strict;
   c.nb.checked = !!g.notify;
+  c.ab.checked = !!g.appstore;
   const allow = g.allow_hosts || "";
   if (document.activeElement !== c.ai && c.ai.value === (c.ai.dataset.saved ?? c.ai.value)) c.ai.value = allow;
   c.ai.dataset.saved = allow;
