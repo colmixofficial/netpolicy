@@ -140,3 +140,25 @@ def test_old_database_is_migrated(tmp_path):
     assert d.execute("SELECT owner, name FROM setups").fetchone()[:] == (0, "s")
     d.execute("INSERT INTO groups(owner, name) VALUES(5, '313')")   # same name for another owner now works
     panel.migrate(d)   # running twice changes nothing
+
+
+def test_sync_status_and_machine_log(world):
+    admin, ann, bob, keys = world
+    tok = enroll(ann, keys["ann"], "a1").json()["token"]
+    H = {"authorization": "Bearer " + tok, **J}
+    poll = lambda body: ann.post("/api/agent/poll", json=body, headers=H)
+    sync = lambda: ann.get("/api/overview").json()["groups"][0]["machines"][0]["sync"]
+    poll({"state": "off", "applied": {"strict": False, "hosts": ""}})
+    assert sync() == "ok"                                   # lock off, machine open: in line
+    ann.post("/api/groups/313", json={"lock": True, "allow_hosts": "a.lu b.lu"}, headers=J)
+    assert sync() == "pending"                              # saved, machine has not applied it yet
+    poll({"state": "on", "applied": {"strict": False, "hosts": "a.lu"}})
+    assert sync() == "pending"                              # old list still enforced
+    poll({"state": "on", "applied": {"strict": False, "hosts": "a.lu  b.lu"}})
+    assert sync() == "ok"
+    poll({"state": "on"})                                   # old agent reports nothing
+    assert sync() == "unknown"
+    poll({"state": "on", "events": [{"t": 1, "kind": "attempt", "text": "x"}], "applied": {"strict": False, "hosts": "a.lu b.lu"}})
+    mid = ann.get("/api/overview").json()["groups"][0]["machines"][0]["id"]
+    assert [e["text"] for e in ann.get(f"/api/machines/{mid}/events").json()] == ["x"]
+    assert bob.get(f"/api/machines/{mid}/events").status_code == 404

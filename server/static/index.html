@@ -145,7 +145,21 @@
     .g-opts .allow { grid-template-columns:minmax(0,1fr); grid-template-areas:"lbl" "in" "hint"; }
   }
   .allow.saved .input { border-color:var(--green); }
+  .allow.saved .hint { color:var(--green); font-weight:700; }
   .allow.bad .input { border-color:var(--red); }
+  /* did the settings reach the machines? one line under the options, fed by the overview poll */
+  .g-sync { grid-column:1/-1; margin:0; padding-top:.45rem; border-top:1px dashed var(--line); display:flex; flex-wrap:wrap; gap:.15rem 1rem; font-size:.82rem; color:var(--muted); }
+  .g-sync:empty { display:none; }
+  .g-sync span { display:inline-flex; align-items:center; gap:.35rem; }
+  .g-sync span::before { content:""; width:7px; height:7px; border-radius:50%; background:currentColor; flex:none; }
+  .g-sync .ok { color:var(--green); font-weight:700; }
+  .g-sync .ok::before { display:none; }
+  .g-sync .wait { color:var(--yellow); font-weight:700; }
+  .g-sync .wait::before { animation:blip 1s steps(2) infinite; }
+  .g-sync .old { color:#ffb347; }
+  .g-sync .off::before { background:transparent; border:1px dashed currentColor; }
+  @keyframes blip { 50% { opacity:.2; } }
+  @media (prefers-reduced-motion: reduce) { .g-sync .wait::before { animation:none; } }
 
   .tiles { list-style:none; margin:0; padding:.2rem 1rem 1rem; display:grid; gap:.6rem; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); }
   @media (max-width:420px) { .tiles { grid-template-columns:repeat(2,minmax(0,1fr)); } }
@@ -167,6 +181,8 @@
   .tile.open .st { color:var(--green); }
   .tile.locked .st { color:#ff9a9a; }
   .tile .pend { color:var(--yellow); font-weight:700; letter-spacing:0; }
+  .tile .syn { color:var(--yellow); font-weight:600; letter-spacing:0; opacity:.85; display:inline-flex; align-items:center; gap:.25rem; }
+  .tile .syn::before { content:""; width:6px; height:6px; border-radius:50%; background:currentColor; }
   .tile .badge {
     position:absolute; top:-8px; right:-6px; min-width:26px; height:26px; padding:0 .4rem; border-radius:7px;
     background:var(--yellow); color:var(--dark); font-weight:800; font-size:.85rem; display:grid; place-items:center;
@@ -206,11 +222,12 @@
   .legend { display:flex; gap:.6rem; font-size:.72rem; color:var(--muted); padding:.4rem 1rem; border-bottom:1px solid var(--line); flex-wrap:wrap; }
   .legend span::before { content:""; display:inline-block; width:8px; height:8px; border-radius:2px; margin-right:.3rem; background:var(--k); }
   #feed { list-style:none; margin:0; padding:.3rem 0; overflow-y:auto; flex:1; }
-  #feed li { --k:#8c84b5; display:grid; grid-template-columns:auto 1fr; gap:.1rem .55rem; padding:.45rem 1rem .45rem .75rem; border-left:4px solid var(--k); margin:.15rem 0; font-size:.88rem; }
-  #feed li .tag { grid-row:span 2; align-self:start; font-size:.66rem; font-weight:800; letter-spacing:.06em; color:var(--k); padding-top:.2rem; width:4.6em; }
+  :is(#feed,#mLog) li { --k:#8c84b5; display:grid; grid-template-columns:auto 1fr; gap:.1rem .55rem; padding:.45rem 1rem .45rem .75rem; border-left:4px solid var(--k); margin:.15rem 0; font-size:.88rem; }
+  :is(#feed,#mLog) li .tag { grid-row:span 2; align-self:start; font-size:.66rem; font-weight:800; letter-spacing:.06em; color:var(--k); padding-top:.2rem; width:4.6em; }
   #feed li .h { font-family:var(--mono); font-weight:700; }
-  #feed li .tm { color:var(--muted); font-variant-numeric:tabular-nums; }
-  #feed li .tx { overflow-wrap:anywhere; }
+  :is(#feed,#mLog) li .tm { color:var(--muted); font-variant-numeric:tabular-nums; }
+  :is(#feed,#mLog) li .tx { overflow-wrap:anywhere; }
+  #mLog li.k-tamper { background:#ff1f1f14; }
   .k-attempt { --k:var(--yellow) !important; }
   .k-tamper { --k:#ff5c5c !important; }
   .k-state { --k:var(--cyan) !important; }
@@ -232,6 +249,13 @@
   dialog dd { margin:0; overflow-wrap:anywhere; }
   .d-move { display:flex; gap:.5rem; align-items:flex-end; flex-wrap:wrap; }
   .d-move .field { flex:1 1 180px; }
+  .m-log { display:grid; gap:.35rem; }
+  .m-log-h { display:flex; align-items:center; gap:.6rem; }
+  .m-log-h h3 { margin:0; font-size:.95rem; color:var(--yellow); }
+  .m-log-h small { color:var(--muted); margin-right:auto; }
+  #mLog { list-style:none; margin:0; padding:.2rem 0; max-height:min(300px,40vh); overflow-y:auto; background:#150731; border:1px solid var(--line); border-radius:8px; }
+  #mLog li { padding-right:.7rem; }
+  .m-log-empty { margin:0; padding:.7rem .8rem; color:var(--muted); font-size:.88rem; background:#150731; border:1px dashed var(--line); border-radius:8px; }
   .d-foot { display:flex; justify-content:space-between; gap:.5rem; flex-wrap:wrap; border-top:1px solid var(--line); padding-top:.8rem; }
 
   /* teachers dialog (admin) */
@@ -680,11 +704,20 @@
   </div>
 </div>
 
-<dialog id="mdlg" aria-labelledby="mTitle">
+<dialog id="mdlg" class="wide" aria-labelledby="mTitle">
   <div class="stripe"></div>
   <div class="d-in">
     <h2 id="mTitle"></h2>
     <dl id="mInfo"></dl>
+    <section class="m-log" aria-labelledby="mLogH">
+      <div class="m-log-h">
+        <h3 id="mLogH">Log</h3><small>Last 300 events, newest at the bottom</small>
+        <button class="btn small" type="button" id="mLogRefresh">Refresh</button>
+      </div>
+      <ul id="mLog" aria-labelledby="mLogH" tabindex="0"></ul>
+      <p class="m-log-empty" id="mLogEmpty" hidden>No events for this machine yet. Blocked attempts and lock changes show up here.</p>
+      <p class="t-msg" id="mLogErr" role="status"></p>
+    </section>
     <form class="d-move" id="mMove">
       <label class="field">Move to group
         <input class="input" id="mGroup" list="groupList" maxlength="40" pattern="[A-Za-z0-9 _.\-]{1,40}" required
@@ -801,13 +834,15 @@ function startApp() {
 }
 
 /* ---------- polling ---------- */
-let inflight = false, again = false;
+let inflight = false, again = false, pollT = 0;   // pollT: when the overview on screen was requested
 async function poll(now) {
   if (inflight) { again = true; return; }  // never two overviews at once: events would be added twice
   if (now === true && !data) return;       // action before first load: the regular poll will catch up
   clearTimeout(timer); inflight = true;
   try {
+    const t0 = Date.now();
     const j = await api("GET", "/api/overview?after=" + lastId);
+    pollT = t0;
     if (lastId && j.last_id < lastId) {    // log was cleared elsewhere: start the feed over
       lastId = 0; first = true; $("#feed").replaceChildren(); $("#feed").removeAttribute("aria-live");
       again = true; return;
@@ -904,31 +939,37 @@ function buildCard(name) {
   const al = el("label", "field allow"), ai = el("input", "input");
   ai.type = "text"; ai.placeholder = "e.g. moodle.lu edulabo.lu"; ai.autocomplete = "off"; ai.spellcheck = false;
   ai.setAttribute("enterkeyhint", "done");
-  al.append(el("span", "al-l", "Allowed sites"), ai, el("span", "hint", "space-separated, saves on Enter"));
-  opts.append(tg, al);
+  const hint = el("span", "hint", HINT);
+  al.append(el("span", "al-l", "Allowed sites"), ai, hint);
+  const sy = el("p", "g-sync"); sy.setAttribute("aria-live", "polite");
+  opts.append(tg, al, sy);
 
   const tiles = el("ul", "tiles"); tiles.setAttribute("aria-label", "Machines in " + name);
   const empty = el("div", "g-empty"); const del = el("button", "btn small danger", "Delete group"); del.type = "button";
   empty.append(el("span", null, "No machines in this group."), del);
   root.append(head, opts, tiles, empty);
 
-  const c = { root, name, count, lock, knob, lb, ls, cb, nb, ai, al, tiles, empty, sig: "" };
+  const c = { root, name, count, lock, knob, lb, ls, cb, nb, ai, al, hint, sy, tiles, empty, sig: "", g: null, savedAt: 0, syncKey: "" };
+  // a setting the machines enforce changed: show "waiting" until an overview that started after the save says otherwise
+  const send = body => act(async () => { await api("POST", gpath(name), body); c.savedAt = Date.now(); if (c.g) renderSync(c, c.g); });
 
   lock.addEventListener("click", async () => {
     const want = lock.getAttribute("aria-pressed") !== "true";
     setLock(c, want); lock.setAttribute("aria-busy", "true");
-    if (!(await act(() => api("POST", gpath(name), { lock: want })))) setLock(c, !want);
+    if (!(await send({ lock: want }))) setLock(c, !want);
     lock.removeAttribute("aria-busy");
   });
-  cb.addEventListener("change", () => act(() => api("POST", gpath(name), { strict: cb.checked })));
+  cb.addEventListener("change", () => send({ strict: cb.checked }));
   nb.addEventListener("change", () => act(() => api("POST", gpath(name), { notify: nb.checked })));
+  let savedT = 0;
   const save = async () => {
     const v = ai.value.trim().replace(/\s+/g, " ");
     if (v === ai.dataset.saved) return;
     if (!HOSTS_RE.test(v)) { al.classList.add("bad"); toast("Allowed sites: letters, digits, dots, dashes and spaces only."); return; }
     al.classList.remove("bad");
-    if (await act(() => api("POST", gpath(name), { allow_hosts: v }))) {
-      ai.dataset.saved = v; ai.value = v; al.classList.add("saved"); setTimeout(() => al.classList.remove("saved"), 1200);
+    if (await send({ allow_hosts: v })) {
+      ai.dataset.saved = v; ai.value = v; al.classList.add("saved"); hint.textContent = "✓ Saved, sending to the machines";
+      clearTimeout(savedT); savedT = setTimeout(() => { al.classList.remove("saved"); hint.textContent = HINT; }, 3000);
     }
   };
   ai.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); save(); } if (e.key === "Escape") { ai.value = ai.dataset.saved || ""; al.classList.remove("bad"); } });
@@ -946,6 +987,27 @@ function setLock(c, on) {
   c.root.classList.toggle("on", on);
 }
 
+const HINT = "space-separated, saves on Enter";
+const nMach = k => k + (k === 1 ? " machine" : " machines");
+function syncParts(ms, held) {      // [[class, text]] for the group's status line; Windows ('n/a') is left out
+  const n = { ok: 0, pending: 0, unknown: 0, offline: 0 };
+  for (const m of ms) if (m.sync in n) n[m.sync]++;
+  if (held) { n.pending += n.ok; n.ok = 0; }
+  const out = [];
+  if (n.pending) out.push(["wait", "Waiting for " + (n.ok ? n.pending + " of " + nMach(n.ok + n.pending) : nMach(n.pending)) + " to apply (usually under 10 s)"]);
+  else if (n.ok) out.push(["ok", "✓ Applied on " + n.ok + " of " + nMach(n.ok + n.unknown)]);
+  if (n.unknown) out.push(["old", nMach(n.unknown) + (n.unknown === 1 ? " runs" : " run") + " an old agent, cannot confirm (re-run connect on " + (n.unknown === 1 ? "it" : "them") + ")"]);
+  if (n.offline) out.push(["off", nMach(n.offline) + " offline: will apply when back"]);
+  return out;
+}
+function renderSync(c, g) {
+  const parts = syncParts(g.machines, c.savedAt > pollT);
+  const key = JSON.stringify(parts);
+  if (key === c.syncKey) return;     // unchanged text: do not make screen readers repeat it
+  c.syncKey = key;
+  c.sy.replaceChildren(...parts.map(([cls, t]) => el("span", cls, t)));
+}
+
 function updateCard(c, g) {
   if (c.lock.getAttribute("aria-busy") !== "true") setLock(c, g.lock);
   c.cb.checked = g.strict;
@@ -956,8 +1018,9 @@ function updateCard(c, g) {
   const on = g.machines.filter(m => m.online).length;
   c.count.textContent = g.machines.length + (g.machines.length === 1 ? " machine" : " machines") + " · " + on + " online";
   c.empty.hidden = g.machines.length > 0;
+  c.g = g; renderSync(c, g);
 
-  const sig = JSON.stringify([g.lock, g.machines.map(m => [m.id, m.hostname, m.os, m.online, m.state, m.users, m.attempts])]);
+  const sig = JSON.stringify([g.lock, g.machines.map(m => [m.id, m.hostname, m.os, m.online, m.state, m.users, m.attempts, m.sync])]);
   if (sig === c.sig) return;
   const prevAtt = new Map([...c.tiles.querySelectorAll(".tile")].map(t => [t.dataset.id, +t.dataset.att]));
   const focusId = c.tiles.contains(document.activeElement) ? document.activeElement.dataset.id : null;
@@ -970,7 +1033,9 @@ function updateCard(c, g) {
     const user = (m.users || "").trim();
     const host = el("span", "host"); host.append(osIcon(m.os), el("span", null, m.hostname));
     const st = el("span", "st", kind === "off" ? "OFFLINE" : kind === "locked" ? "LOCKED" : "OPEN");
-    if (m.online && (m.state === "on") !== g.lock) st.append(el("span", "pend", g.lock ? "→ locking…" : "→ unlocking…"));
+    const lockPend = m.online && (m.state === "on") !== g.lock;
+    if (lockPend) st.append(el("span", "pend", g.lock ? "→ locking…" : "→ unlocking…"));
+    else if (m.sync === "pending") st.append(el("span", "syn", "applying"));
     b.append(host, el("span", "user", user || "no user"), st);
     if (m.attempts) {
       const bd = el("span", "badge", String(m.attempts)); b.append(bd);
@@ -980,7 +1045,8 @@ function updateCard(c, g) {
     b.title = m.hostname + (user ? " · " + user : "") + " · " + (m.os === "windows" ? "Windows" : "Linux");
     b.setAttribute("aria-label", m.hostname + ", " + (m.os === "windows" ? "Windows" : "Linux") + ", " +
       (kind === "off" ? "offline" : kind === "locked" ? "locked" : "open") + (user ? ", user " + user : "") +
-      (m.attempts ? ", " + m.attempts + (m.attempts === 1 ? " attempt" : " attempts") : "") + ". Open to move or remove.");
+      (m.attempts ? ", " + m.attempts + (m.attempts === 1 ? " attempt" : " attempts") : "") +
+      (m.sync === "pending" ? ", settings not applied yet" : "") + ". Open for its log, to move or remove.");
     b.addEventListener("click", () => openDialog({ ...m, grp: g.name }, b));
     li.append(b); return li;
   }));
@@ -1095,8 +1161,40 @@ function openDialog(m, from) {
   current = m; opener = from; fillDialog();
   $("#mGroup").value = "";
   $("#mGroup").placeholder = m.grp;
+  const ul = $("#mLog"); ul.replaceChildren(); delete ul.dataset.key; ul.hidden = false;
+  $("#mLogEmpty").hidden = true; $("#mLogErr").textContent = "";
   dlg.showModal();
+  loadLog(); clearInterval(logT); logT = setInterval(loadLog, 5000);
 }
+let logT = 0, logBusy = false;
+const stamp = t => {                 // like the feed; older days get the date in front
+  const d = new Date(t * 1000);
+  return (d.toDateString() === new Date().toDateString() ? "" : d.toLocaleDateString([], { day: "2-digit", month: "2-digit" }) + " ") + hhmm(t);
+};
+async function loadLog() {
+  if (!current || logBusy) return;
+  const id = current.id; logBusy = true;
+  try {
+    const evs = await api("GET", "/api/machines/" + id + "/events");
+    if (!current || current.id !== id) return;
+    $("#mLogErr").textContent = "";
+    const ul = $("#mLog"), key = evs.length + ":" + (evs.length ? evs[evs.length - 1].id : 0);
+    if (key === ul.dataset.key) return;
+    const stick = !ul.dataset.key || ul.scrollHeight - ul.scrollTop - ul.clientHeight < 40;   // keep the place if the teacher scrolled up
+    ul.dataset.key = key;
+    ul.replaceChildren(...evs.map(e => {
+      const kind = TAG[e.kind] ? e.kind : "info", li = el("li", "k-" + kind);
+      const tm = el("span", "tm", stamp(e.t)); tm.title = new Date(e.t * 1000).toLocaleString();
+      li.append(el("span", "tag", TAG[kind]), el("span", "tx", e.text || ""), tm);
+      return li;
+    }));
+    ul.hidden = !evs.length; $("#mLogEmpty").hidden = evs.length > 0;
+    if (stick) ul.scrollTop = ul.scrollHeight;
+  } catch (e) {
+    if (!(e instanceof Unauth)) $("#mLogErr").textContent = "Could not load the log: " + (e.message || "request failed") + ". Retrying every 5 s.";
+  } finally { logBusy = false; }
+}
+$("#mLogRefresh").addEventListener("click", loadLog);
 function fillDialog() {
   const m = current;
   const t = $("#mTitle"); t.replaceChildren(osIcon(m.os), el("span", null, m.hostname));
@@ -1104,10 +1202,13 @@ function fillDialog() {
     ["Group", m.grp], ["Status", !m.online ? "offline" : m.state === "on" ? "locked" : "open"],
     ["User", (m.users || "").trim() || "none"], ["System", m.os === "windows" ? "Windows" : "Linux"],
     ["IP", m.ip || "?"], ["Agent", m.version || "?"], ["Attempts", String(m.attempts || 0) + " since lock on"],
+    ["Settings", SYNC[m.sync] || "?"],
   ];
   $("#mInfo").replaceChildren(...rows.flatMap(([k, v]) => [el("dt", null, k), el("dd", null, v)]));
 }
-dlg.addEventListener("close", () => { current = null; if (opener && opener.isConnected) opener.focus(); else { const f = document.querySelector('.tile'); if (f) f.focus(); } });
+const SYNC = { ok: "✓ Applied", pending: "Waiting (usually under 10 s)", unknown: "Old agent: cannot confirm, re-run connect on it",
+               offline: "Offline: applies when back", "n/a": "n/a (Windows: lock only)" };
+dlg.addEventListener("close", () => { clearInterval(logT); current = null; if (opener && opener.isConnected) opener.focus(); else { const f = document.querySelector('.tile'); if (f) f.focus(); } });
 $("#mClose").addEventListener("click", () => dlg.close());
 $("#mMove").addEventListener("submit", async e => {
   e.preventDefault();
