@@ -1,0 +1,65 @@
+"""Dashboard fleet view: filter, sort, tab status and summary helpers.
+
+Runs the pure part of static/index.html (between /* fleet:start */ and /* fleet:end */) in node.
+"""
+import json, os, re, shutil, subprocess
+
+import pytest
+
+HTML = open(os.path.join(os.path.dirname(os.path.dirname(__file__)), "static", "index.html"), encoding="utf-8").read()
+FLEET = re.search(r"/\* fleet:start.*?\*/(.*?)/\* fleet:end \*/", HTML, re.S).group(1)
+NODE = shutil.which("node")
+pytestmark = pytest.mark.skipif(not NODE, reason="node not installed")
+
+
+def M(id, **kw):
+    m = {"id": id, "hostname": "host-%d" % id, "label": "", "online": True, "state": "off", "users": "", "attempts": 0, "tamper": False, "last_seen": 1000}
+    m.update(kw)
+    return m
+
+
+def run(expr, tmp_path):
+    h = tmp_path / "h.js"
+    h.write_text(FLEET + "\nconsole.log(JSON.stringify(" + expr + "));\n")
+    p = subprocess.run([NODE, str(h)], capture_output=True, text=True, timeout=60)
+    assert p.returncode == 0, p.stderr
+    return json.loads(p.stdout)
+
+
+MS = [M(1, label="PC 01", users="alice"), M(2, online=False), M(3, state="on", attempts=2),
+      M(4, state="on", tamper=True), M(5, hostname="vboxuser-VirtualBox-long", users="Bob")]
+
+
+def test_filters_and_search(tmp_path):
+    ms = json.dumps(MS)
+    got = run("{" + ",".join(
+        f'"{f}|{q}": {ms}.filter(m => matchFilter(m, {json.dumps(q)}, "{f}")).map(m => m.id)'
+        for f, q in [("all", ""), ("offline", ""), ("locked", ""), ("open", ""), ("attention", ""),
+                     ("all", "pc 0"), ("all", "HOST-2"), ("all", "bob"), ("all", "vboxuser"), ("locked", "host-4"), ("open", "nothing")]) + "}", tmp_path)
+    assert got == {
+        "all|": [1, 2, 3, 4, 5], "offline|": [2], "locked|": [3, 4], "open|": [1, 5], "attention|": [3, 4],
+        "all|pc 0": [1], "all|HOST-2": [2], "all|bob": [5], "all|vboxuser": [5], "locked|host-4": [4], "open|nothing": [],
+    }
+
+
+def test_sort_puts_trouble_first_and_keeps_order(tmp_path):
+    assert run(f"sortMachines({json.dumps(MS)}).map(m => m.id)", tmp_path) == [4, 3, 2, 1, 5]
+
+
+def test_tab_dot_summary_names(tmp_path):
+    ok = [M(1), M(2)]
+    got = run("[" + ",".join([
+        "groupDot({machines: [], lock: true})",
+        f"groupDot({{machines: {json.dumps(ok)}, lock: false}})",
+        f"groupDot({{machines: {json.dumps(ok)}, lock: true}})",
+        f"groupDot({{machines: {json.dumps(ok + [M(9, online=False)])}, lock: true}})",
+        f"groupDot({{machines: {json.dumps(ok + [M(9, attempts=1)])}, lock: false}})",
+        f"tally({json.dumps(MS)})",
+        f"{json.dumps(MS)}.map(dispName)",
+        f'[seenAgo({{online: true}}, 5), seenAgo({{online: false, last_seen: 0}}, 5), seenAgo({{online: false, last_seen: 100}}, 130),'
+        f' seenAgo({{online: false, last_seen: 100}}, 100 + 600), seenAgo({{online: false, last_seen: 100}}, 100 + 7300), seenAgo({{online: false, last_seen: 100}}, 100 + 3 * 86400)]',
+    ]) + "]", tmp_path)
+    assert got[:5] == ["empty", "open", "locked", "attn", "attn"]
+    assert got[5] == {"offline": 1, "tamper": 1, "attempts": 2}
+    assert got[6] == ["PC 01", "host-2", "host-3", "host-4", "vboxuser-VirtualBox-long"]
+    assert got[7] == ["now", "never", "<1 min ago", "10 min ago", "2 h ago", "3 d ago"]
