@@ -801,7 +801,7 @@
     <main>
       <h2 class="sr">Rooms and machines</h2>
       <div class="fleet">
-        <p class="sum" id="sum" aria-live="polite"></p>
+        <p class="sum" id="sum"></p>
         <div class="tabbar">
           <div class="tabs" id="tabs" role="tablist" aria-label="Groups"></div>
           <button class="btn small newg" id="toNewGroup" type="button">+ New group</button>
@@ -2622,14 +2622,16 @@ function buildJob(j, late) {
   let log = null;
   for (const r of res) {
     const key = j.id + ":" + r.machine_id, st = ST[r.status] ? r.status : "pending", open = openLog === key;
-    const c = el("button", "chip s-" + st, (r.hostname || "?") + " " + ST[st]); c.type = "button"; c.dataset.key = key;
+    const mm = byId.get(r.machine_id), nm = mm ? dispName(mm) : r.hostname || "?";
+    const c = el("button", "chip s-" + st, nm + " " + ST[st]); c.type = "button"; c.dataset.key = key;
+    if (r.hostname) c.title = r.hostname;
     c.setAttribute("aria-expanded", String(open)); c.setAttribute("aria-controls", "log-" + j.id);
     if (st === "pending" && late) c.title = "No answer yet: offline, or the agent needs updating";
     c.addEventListener("click", () => { openLog = open ? null : key; renderJobs(); });
     const it = el("li"); it.append(c); chips.append(it);
     if (open) {
       log = el("div", "job-log"); log.id = "log-" + j.id;
-      log.append(el("p", null, "Log · " + (r.hostname || "?") + " · " + st), el("pre", null, r.log || "(no output yet)"));
+      log.append(el("p", null, "Log · " + nm + " · " + st), el("pre", null, r.log || "(no output yet)"));
     }
   }
   li.append(h, prog, bar, chips);
