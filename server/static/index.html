@@ -234,6 +234,23 @@
   .d-move .field { flex:1 1 180px; }
   .d-foot { display:flex; justify-content:space-between; gap:.5rem; flex-wrap:wrap; border-top:1px solid var(--line); padding-top:.8rem; }
 
+  /* teachers dialog (admin) */
+  .who { align-self:center; font-family:var(--mono); font-size:.87rem; color:var(--muted); padding:0 .2rem; overflow-wrap:anywhere; }
+  .who b { color:var(--ink); }
+  dialog.wide { width:min(600px,calc(100% - 1.5rem)); }
+  .t-note { margin:0; color:var(--muted); font-size:.88rem; }
+  .t-msg { margin:0; min-height:1.3em; font-size:.88rem; font-weight:600; color:var(--yellow); }
+  #tList { list-style:none; margin:0; padding:0; display:grid; gap:.4rem; max-height:45vh; overflow:auto; }
+  #tList li { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem .6rem; padding:.45rem .6rem; border:1px solid var(--line); border-radius:8px; background:#1e0d42; }
+  .t-name { flex:1 1 120px; font-family:var(--mono); font-weight:700; overflow-wrap:anywhere; }
+  .t-meta { color:var(--muted); font-size:.82rem; font-variant-numeric:tabular-nums; }
+  .t-pw { flex:1 1 100%; display:flex; flex-wrap:wrap; gap:.4rem; }
+  .t-pw .input { flex:1 1 160px; }
+  #tAdd { display:grid; gap:.5rem; border-top:1px solid var(--line); padding-top:.8rem; }
+  #tAdd h3 { margin:0; font-size:.78rem; letter-spacing:.1em; text-transform:uppercase; color:var(--muted); }
+  .t-row { display:flex; flex-wrap:wrap; gap:.4rem; align-items:flex-end; }
+  .t-row .field { flex:1 1 150px; }
+
   /* exam setups */
   #setups { max-width:1500px; margin:1rem auto 0; padding:0 1rem; scroll-margin-top:100px; }
   .su-in { background:var(--panel); border:2px solid var(--yellow); border-radius:var(--r); overflow:hidden; box-shadow:6px 6px 0 #0008; }
@@ -471,6 +488,9 @@
       <canvas class="bot" width="26" height="26" role="img" aria-label="Pixel robot"></canvas>
       <h1>EXAM LOCK</h1>
       <p>Teacher control panel</p>
+      <label class="field">Name
+        <input class="input" id="user" autocomplete="username" maxlength="32" placeholder="admin or your teacher name" spellcheck="false" autocapitalize="none">
+      </label>
       <label class="field">Password
         <input class="input" id="pw" type="password" autocomplete="current-password" required>
       </label>
@@ -499,6 +519,9 @@
         <button class="btn sound" id="sound" type="button" aria-pressed="false">Sound: off</button>
         <a class="btn" href="/api/events.csv" download="exam-lock-events.csv">Export CSV</a>
         <button class="btn" id="clearLog" type="button">Clear log</button>
+        <button class="btn" id="openTeachers" type="button" hidden>Teachers</button>
+        <span class="sep" aria-hidden="true"></span>
+        <span class="who"><span class="sr">Signed in as </span><b id="who"></b></span>
         <button class="btn" id="logout" type="button">Log out</button>
       </nav>
     </div>
@@ -677,6 +700,35 @@
 </dialog>
 <datalist id="groupList"></datalist>
 
+<dialog id="tdlg" class="wide" aria-labelledby="tTitle">
+  <div class="stripe"></div>
+  <div class="d-in">
+    <h2 id="tTitle" tabindex="-1">Teachers</h2>
+    <p class="t-note">Each teacher sees only their own groups, machines and setups. Give them the panel address, their name and password.</p>
+    <ul id="tList" aria-labelledby="tTitle"></ul>
+    <p class="t-note" id="tNone" hidden>No teachers yet. Add the first one below.</p>
+    <p class="t-msg" id="tMsg" role="status"></p>
+    <form id="tAdd" aria-labelledby="tAddH">
+      <h3 id="tAddH">Add teacher</h3>
+      <div class="t-row">
+        <label class="field">Name
+          <input class="input" id="tName" required maxlength="32" pattern="[A-Za-z0-9_.\-]{2,32}" autocomplete="off" spellcheck="false" autocapitalize="none"
+                 title="2 to 32 of a-z 0-9 _ . - (not admin)">
+        </label>
+        <label class="field">Password
+          <input class="input" id="tPw" type="password" required minlength="8" maxlength="200" autocomplete="new-password">
+        </label>
+        <button class="btn small" type="button" id="tPwShow">Show</button>
+        <button class="btn yellow" type="submit">Add</button>
+      </div>
+    </form>
+    <div class="d-foot">
+      <span></span>
+      <button class="btn" type="button" id="tClose">Close</button>
+    </div>
+  </div>
+</dialog>
+
 <script>
 "use strict";
 const $ = (s, r = document) => r.querySelector(s);
@@ -721,15 +773,19 @@ function showLogin() {
   $("#app").hidden = true; $("#login").hidden = false; $("#lost").hidden = true;
   if ($("#mdlg").open) $("#mdlg").close();
   $("#setups").hidden = true; clearTimeout(jobsT); $("#openSetups").setAttribute("aria-expanded", "false");
-  $("#pw").value = ""; $("#pw").focus();
+  if ($("#tdlg").open) $("#tdlg").close();
+  $("#openTeachers").hidden = true; $("#who").textContent = "";
+  keyCache = null; shown = false; renderCmds();     // enroll key is per account: never show the previous user's
+  $("#showKey").textContent = "Show"; $("#showKey").setAttribute("aria-expanded", "false");
+  $("#user").value = ""; $("#pw").value = ""; $("#user").focus();
 }
 $("#loginForm").addEventListener("submit", async e => {
   e.preventDefault();
   const err = $("#loginErr"); err.textContent = "";
   try {
-    await api("POST", "/api/login", { password: $("#pw").value });
+    await api("POST", "/api/login", { user: $("#user").value.trim(), password: $("#pw").value });
     startApp();
-  } catch (x) { err.textContent = x.message === "wrong password" ? "Wrong password." : x.message; $("#pw").select(); }
+  } catch (x) { err.textContent = x.message === "wrong name or password" ? "Wrong name or password." : x.message; $("#pw").select(); }
 });
 $("#logout").addEventListener("click", async () => {
   try { await api("POST", "/api/logout", {}); } catch (_) {}
@@ -740,6 +796,7 @@ function startApp() {
   $("#login").hidden = true; $("#app").hidden = false;
   lastId = 0; first = true; cards.clear(); $("#groups").replaceChildren(); $("#feed").replaceChildren();
   $("#feed").removeAttribute("aria-live");
+  api("GET", "/api/me").then(m => { $("#who").textContent = m.name; $("#openTeachers").hidden = !m.admin; }).catch(() => {});
   poll();
 }
 
@@ -1063,6 +1120,73 @@ $("#mRemove").addEventListener("click", async () => {
   const m = current;
   if (!confirm("Remove " + m.hostname + " from the panel? It disappears from the panel and no longer gets lock changes.")) return;
   if (await act(() => api("DELETE", "/api/machines/" + m.id))) dlg.close();
+});
+
+/* ---------- teachers dialog (admin only; the server answers 403 to anyone else) ---------- */
+const tdlg = $("#tdlg");
+const tNote = m => { $("#tMsg").textContent = m; };
+function pwToggle(btn, inp) {
+  btn.addEventListener("click", () => {
+    const show = inp.type === "password";
+    inp.type = show ? "text" : "password"; btn.textContent = show ? "Hide" : "Show";
+  });
+}
+pwToggle($("#tPwShow"), $("#tPw"));
+async function tAct(fn, done) {     // the toast sits under the modal backdrop, so errors also go in the dialog
+  tNote("");
+  try { await fn(); } catch (e) { if (!(e instanceof Unauth)) { tNote(e.message || "Request failed"); toast(e.message || "Request failed"); } return false; }
+  await loadTeachers(); tNote(done); return true;
+}
+async function loadTeachers() {
+  let list;
+  try { list = await api("GET", "/api/teachers"); }
+  catch (e) { if (!(e instanceof Unauth)) { tNote(e.message); toast(e.message); } return; }
+  $("#tNone").hidden = list.length > 0;
+  $("#tList").replaceChildren(...list.map(teacherRow));
+}
+function teacherRow(t) {
+  const li = el("li");
+  const n = t.machines;
+  const meta = el("span", "t-meta", n + (n === 1 ? " machine" : " machines") + " · added " + new Date(t.created * 1000).toLocaleDateString());
+  const reset = el("button", "btn small", "Reset password"), del = el("button", "btn small danger", "Delete");
+  reset.type = del.type = "button";
+  reset.setAttribute("aria-label", "Reset password of " + t.name);
+  del.setAttribute("aria-label", "Delete teacher " + t.name);
+  reset.addEventListener("click", () => {
+    const open = li.querySelector(".t-pw"); if (open) { open.querySelector("input").focus(); return; }
+    const f = el("form", "t-pw"), inp = el("input", "input");
+    inp.type = "password"; inp.required = true; inp.minLength = 8; inp.maxLength = 200; inp.autocomplete = "new-password";
+    inp.setAttribute("aria-label", "New password for " + t.name);
+    const show = el("button", "btn small", "Show"), save = el("button", "btn small yellow", "Save"), cancel = el("button", "btn small", "Cancel");
+    show.type = cancel.type = "button"; save.type = "submit"; pwToggle(show, inp);
+    cancel.addEventListener("click", () => { f.remove(); reset.focus(); });
+    f.addEventListener("submit", async e => {
+      e.preventDefault();
+      if (await tAct(() => api("POST", "/api/teachers/" + t.id + "/password", { password: inp.value }), "New password saved for " + t.name + ".")) $("#tTitle").focus();
+    });
+    f.append(inp, show, save, cancel); li.append(f); inp.focus();
+  });
+  del.addEventListener("click", async () => {
+    if (!confirm("Delete teacher " + t.name + "?\n\nThis removes the account and everything of that teacher: "
+        + n + (n === 1 ? " machine" : " machines") + ", all groups, setups, runs and events. It cannot be undone.")) return;
+    if (await tAct(() => api("DELETE", "/api/teachers/" + t.id), "Teacher " + t.name + " deleted.")) $("#tTitle").focus();
+  });
+  li.append(el("span", "t-name", t.name), meta, reset, del);
+  return li;
+}
+$("#openTeachers").addEventListener("click", () => {
+  tNote(""); $("#tAdd").reset(); $("#tPw").type = "password"; $("#tPwShow").textContent = "Show";
+  $("#tList").replaceChildren(); $("#tNone").hidden = true;
+  tdlg.showModal(); loadTeachers();
+});
+$("#tClose").addEventListener("click", () => tdlg.close());
+tdlg.addEventListener("close", () => { const b = $("#openTeachers"); if (!b.hidden) b.focus(); });
+$("#tAdd").addEventListener("submit", async e => {
+  e.preventDefault();
+  const name = $("#tName").value.trim().toLowerCase();
+  if (await tAct(() => api("POST", "/api/teachers", { name, password: $("#tPw").value }), "Added " + name + ". Give them the panel address, the name and the password.")) {
+    $("#tAdd").reset(); $("#tPw").type = "password"; $("#tPwShow").textContent = "Show"; $("#tName").focus();
+  }
 });
 
 /* ---------- exam setups ---------- */
