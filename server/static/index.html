@@ -1528,7 +1528,7 @@ function addEvents(evs) {
     feed.prepend(li);
   }
   while (feed.children.length > 300) feed.lastChild.remove();
-  if (newAttempts) { alarmUntil = performance.now() + 4000; beep(Math.min(newAttempts, 3)); if (still) drawBots(0); }
+  if (newAttempts) { alarmUntil = performance.now() + ALARM_MS; siren(); if (still) drawBots(0); }
   syncFeedMeta();
 }
 function feedShows(li, cur, fil) {   // follows the machine's current group, so moved machines move with it
@@ -1549,7 +1549,8 @@ function syncFeedMeta() {             // the feed follows the tab and filters un
 $("#feedAll").addEventListener("change", e => { feedAll = e.target.checked; syncFeedMeta(); });
 
 /* ---------- sound ---------- */
-let audio = null;
+const ALARM_MS = 12000;      // robot alarm and siren last this long; new attempts extend it
+let audio = null, sirenEnd = 0;
 $("#sound").addEventListener("click", e => {
   const on = e.currentTarget.getAttribute("aria-pressed") !== "true";
   e.currentTarget.setAttribute("aria-pressed", String(on));
@@ -1558,11 +1559,17 @@ $("#sound").addEventListener("click", e => {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (AC && !audio) audio = new AC();
     if (audio) { audio.resume(); beep(1); }
-  }
+  } else if (audio) { audio.close(); audio = null; sirenEnd = 0; }   // also cancels a siren still queued
 });
-function beep(n) {
+function siren() {   // beep pair every 0.5 s for ALARM_MS, scheduled ahead on the audio clock
   if (!audio || $("#sound").getAttribute("aria-pressed") !== "true") return;
-  const t0 = audio.currentTime + 0.02;
+  const now = audio.currentTime + 0.02, end = now + ALARM_MS / 1000;
+  for (let t = Math.max(now, sirenEnd); t < end; t += 0.5) beep(1, t);
+  sirenEnd = end;
+}
+function beep(n, at) {
+  if (!audio || $("#sound").getAttribute("aria-pressed") !== "true") return;
+  const t0 = at || audio.currentTime + 0.02;
   for (let i = 0; i < n; i++) {
     [[988, 0], [1319, 0.07]].forEach(([f, d]) => {
       const o = audio.createOscillator(), g = audio.createGain(), t = t0 + i * 0.22 + d;
