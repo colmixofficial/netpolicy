@@ -1102,6 +1102,14 @@ def local_config():
     return out.get("STRICT", "0"), out.get("ALLOW_HOSTS", "")
 
 
+def applied():
+    """What this machine enforces right now, so the panel can show 'applied'. With the lock off the panel ignores it."""
+    if not is_active():
+        return {"strict": False, "hosts": ""}
+    strict, hosts = local_config()
+    return {"strict": strict == "1", "hosts": hosts}
+
+
 def users():
     try:
         who = subprocess.run(["who"], capture_output=True, text=True, timeout=5).stdout
@@ -1358,7 +1366,8 @@ def step(cfg):
         events, new = read_new(offsets)
         pending = load_results()   # results the panel has not confirmed yet
         r = call(cfg, "/api/agent/poll", {"state": "on" if is_active() else "off", "users": users(),
-                                          "version": VERSION, "events": events, "results": pending})
+                                          "version": VERSION, "events": events, "results": pending,
+                                          "applied": applied()})
         if new != offsets:   # only after the panel got them
             OFFSETS.write_text(json.dumps(new))
         if pending:

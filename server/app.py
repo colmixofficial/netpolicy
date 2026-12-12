@@ -121,7 +121,7 @@ CREATE TABLE IF NOT EXISTS groups(owner INT NOT NULL DEFAULT 0, name TEXT NOT NU
   PRIMARY KEY(owner, name));
 CREATE TABLE IF NOT EXISTS machines(id INTEGER PRIMARY KEY AUTOINCREMENT, hostname TEXT NOT NULL, os TEXT NOT NULL,
   grp TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, created REAL, last_seen REAL DEFAULT 0, state TEXT DEFAULT 'off',
-  users TEXT DEFAULT '', ip TEXT DEFAULT '', version TEXT DEFAULT '', owner INT NOT NULL DEFAULT 0, UNIQUE(hostname, os));
+  users TEXT DEFAULT '', ip TEXT DEFAULT '', version TEXT DEFAULT '', owner INT NOT NULL DEFAULT 0, applied TEXT, UNIQUE(hostname, os));
 CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY AUTOINCREMENT, machine_id INT NOT NULL, t REAL NOT NULL,
   kind TEXT NOT NULL, text TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS setups(id INTEGER PRIMARY KEY AUTOINCREMENT, owner INT NOT NULL DEFAULT 0, name TEXT NOT NULL, steps TEXT NOT NULL,
@@ -139,6 +139,8 @@ def migrate(c):
     cols = lambda t: [r["name"] for r in c.execute(f"PRAGMA table_info({t})")]
     if "notify" not in cols("groups"):
         c.execute("ALTER TABLE groups ADD COLUMN notify INT NOT NULL DEFAULT 0")
+    if "applied" not in cols("machines"):
+        c.execute("ALTER TABLE machines ADD COLUMN applied TEXT")
     for t in ("machines", "jobs"):
         if "owner" not in cols(t):
             c.execute(f"ALTER TABLE {t} ADD COLUMN owner INT NOT NULL DEFAULT 0")
@@ -322,6 +324,7 @@ class Poll(BaseModel):
     version: str = ""
     events: Any = None
     results: Any = None
+    applied: Any = None   # {"strict": bool, "hosts": str} the machine really enforces now; absent from old agents
 
 
 def _text(value: Any, limit: int) -> str:
@@ -344,8 +347,10 @@ def poll(body: Poll, request: Request):
         if not m:
             bad("unknown token", 401)
         ip = request.client.host if request.client else ""
-        c.execute("UPDATE machines SET last_seen=?, state=?, users=?, ip=?, version=? WHERE id=?",
-                  (now, "on" if body.state == "on" else "off", _text(users, 200), ip, _text(body.version, 40), m["id"]))
+        ap = body.applied
+        ap = json.dumps([bool(ap.get("strict")), " ".join(_text(ap.get("hosts"), 500).split())]) if isinstance(ap, dict) else None
+        c.execute("UPDATE machines SET last_seen=?, state=?, users=?, ip=?, version=?, applied=? WHERE id=?",
+                  (now, "on" if body.state == "on" else "off", _text(users, 200), ip, _text(body.version, 40), ap, m["id"]))
         for e in events[:500]:
             if not isinstance(e, dict):
                 continue
@@ -496,11 +501,24 @@ def overview(after: int = 0, uid: int = Depends(teacher)):
                JOIN groups g ON g.name=m.grp AND g.owner=m.owner
                WHERE m.owner=? AND e.kind='attempt' AND e.t>=g.lock_since GROUP BY e.machine_id""", (uid,))}
         by_group: dict[str, list] = {g["name"]: [] for g in groups}
+        gmap = {g["name"]: g for g in groups}
         for m in c.execute("SELECT * FROM machines WHERE owner=? ORDER BY hostname COLLATE NOCASE", (uid,)):
+            g = gmap.get(m["grp"])
+            online = now - (m["last_seen"] or 0) < ONLINE_SECS
+            if not online or not g:
+                sync = "offline"
+            elif m["os"] != "linux":
+                sync = "n/a"        # the Windows script has no allowed sites or strict mode
+            elif m["applied"] is None:
+                sync = "unknown"    # old agent: cannot report what it enforces
+            else:
+                want = [bool(g["strict"]), " ".join(g["allow_hosts"].split())] if g["lock"] else None
+                have = json.loads(m["applied"]) if m["state"] == "on" else None
+                sync = "ok" if want == have else "pending"
             by_group.setdefault(m["grp"], []).append({
                 "id": m["id"], "hostname": m["hostname"], "os": m["os"], "online": now - (m["last_seen"] or 0) < ONLINE_SECS,
                 "state": m["state"], "users": m["users"], "ip": m["ip"], "version": m["version"],
-                "last_seen": m["last_seen"], "attempts": counts.get(m["id"], 0)})
+                "last_seen": m["last_seen"], "attempts": counts.get(m["id"], 0), "sync": sync})
         sql = """SELECT e.id, e.t, e.kind, e.text, e.machine_id, m.hostname, m.grp AS grp FROM events e
                  JOIN machines m ON m.id=e.machine_id WHERE m.owner=? AND e.id>? ORDER BY e.id"""
         rows = c.execute(sql + " LIMIT 200", (uid, after)).fetchall() if after else \
@@ -580,6 +598,16 @@ def machine_delete(mid: int, uid: int = Depends(teacher)):
             c.execute("DELETE FROM job_results WHERE machine_id=?", (mid,))
             c.execute("DELETE FROM machines WHERE id=?", (mid,))
     return {"ok": True}
+
+
+@app.get("/api/machines/{mid}/events")
+def machine_events(mid: int, uid: int = Depends(teacher)):
+    """The last 300 events of one machine, newest last."""
+    with db() as c:
+        if not c.execute("SELECT 1 FROM machines WHERE id=? AND owner=?", (mid, uid)).fetchone():
+            bad("no such machine", 404)
+        rows = c.execute("SELECT id, t, kind, text FROM events WHERE machine_id=? ORDER BY id DESC LIMIT 300", (mid,)).fetchall()
+    return [dict(r) for r in rows[::-1]]
 
 
 @app.get("/api/events.csv")
