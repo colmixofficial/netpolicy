@@ -44,7 +44,7 @@ console.log(JSON.stringify(out));
 
 NAMES = ["students", "student01", "_x", "a-b", "Bad", "1abc", "sudo", "docker", "", "x" * 33, "ok_2"]
 PATHS = ["/exam/files", "/exam", "/exam/", "/exam//a", "/exam/./a", "/exam/../etc", "/etc/x", "/home/u1", "/home/u1/f",
-         "/tmp/a b", "/data/a@b+c", "/srv/a\tb", "relative", "/media/x/y.txt", "/examx/a", "/opt/" + "a" * 300]
+         "/tmp/a b", "/exam/a ", "/exam/a /b", "/data/a@b+c", "/srv/a\tb", "relative", "/media/x/y.txt", "/examx/a", "/opt/" + "a" * 300]
 
 
 def rand_step(r):
@@ -62,7 +62,7 @@ def rand_step(r):
         s["name"] = r.choice(NAMES + [None, 1])
     if t == "user":
         if r.random() < .6:
-            s["password"] = r.choice(["", "pw", "a\nb", "x" * 129, None, 7])
+            s["password"] = r.choice(["", "pw", " pw ", "pw ", "a\nb", "x" * 129, None, 7])
         if r.random() < .6:
             s["groups"] = r.choice([[], ["students"], ["sudo"], ["Bad"], "students", ["a"] * 21, None])
     if t == "user_del" and r.random() < .5:
@@ -85,6 +85,13 @@ def valid_array(r):
     arr = r.sample(pool, min(len(pool), r.randint(1, 30)))
     r.shuffle(arr)
     return arr
+
+
+def server_view(steps):
+    try:
+        return panel.validate_steps(steps)
+    except panel.HTTPException as e:      # e.g. "setup too large": both sides must fail the same way
+        return e.detail
 
 
 def run_node(cases, tmp_path):
@@ -110,7 +117,7 @@ def test_editor_round_trip_is_lossless(tmp_path):
     arrays = [valid_array(r) for _ in range(150)]
     trips = run_node({"single": [], "arrays": arrays}, tmp_path)["trips"]
     for arr, t in zip(arrays, trips):
-        assert panel.validate_steps(t["exported"]) == panel.validate_steps(arr)     # same steps, same order
+        assert server_view(t["exported"]) == server_view(arr)                       # same steps, same order
         assert t["covered"] == list(range(len(arr)))                                # every step shown exactly once
         assert t["moveBack"] and t["insertOk"]
 

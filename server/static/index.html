@@ -1187,7 +1187,7 @@ function clean(s) {
   const o = { type: s.type };
   for (const f of TYPES[s.type].fields) {
     let v = s[f];
-    if (typeof v === "string" && f !== "content") v = v.trim();
+    if (typeof v === "string" && ["name", "owner", "group", "mode"].includes(f)) v = v.trim();   // path, password, content: spaces are allowed, keep them
     if (F[f].opt && (v === "" || (Array.isArray(v) && !v.length))) continue;
     o[f] = v;
   }
@@ -1289,7 +1289,7 @@ function buildField(s, f, changed) {
   inp.value = d.list ? s[f].join(", ") : s[f];
   const hint = el("span", "f-hint"); hint.id = uid(); hint.hidden = true;
   const check = () => {
-    const c = CHECKS[d.check], v = d.list ? s[f] : s[f].trim();
+    const c = CHECKS[d.check], v = d.list ? s[f] : d.check === "path" ? s[f] : s[f].trim();
     const msg = c && (d.list ? v.length > 0 : v !== "") ? c(v, s.type) : null, bad = !!msg;
     inp.setAttribute("aria-invalid", String(bad)); hint.hidden = !bad; hint.textContent = msg || "";
     if (bad) inp.setAttribute("aria-describedby", hint.id); else inp.removeAttribute("aria-describedby");
@@ -1548,6 +1548,17 @@ function renderPane(focusSel) {
     if (fs) parts.push(locFields(s.path, s.type === "dir"));
     const fl = el("div", "pn-f");
     for (const f of T ? T.fields : []) if (!(fs && f === "path")) { const fe = buildField(s, f, changed); fe.querySelector("input, textarea").dataset.f = f; fl.append(fe); }
+    if (s.type === "group") {          // renaming a group renames it in the users too: useradd -G fails on a missing group
+      const inp = fl.querySelector('[data-f="name"]');
+      inp.addEventListener("focus", () => { inp.dataset.was = s.name.trim(); });
+      inp.addEventListener("change", () => {
+        const was = inp.dataset.was, now = s.name.trim(); inp.dataset.was = now;
+        if (!was || was === now) return;
+        let n = 0;
+        for (const u of SU.steps) if (u && u.type === "user" && Array.isArray(u.groups) && u.groups.includes(was)) { u.groups = u.groups.map(g => g === was ? now : g); n++; }
+        if (n) { edited(); renderPane('[data-f="name"]'); say("Renamed in " + n + (n === 1 ? " user." : " users.")); }
+      });
+    }
     if (fl.children.length) parts.push(fl);
     if (s.type === "user") {
       const names = [...new Set(SU.steps.filter(x => x && x.type === "group" && x.name).map(x => x.name))];
@@ -1609,6 +1620,10 @@ function removeFs(path) {
 }
 function removeStep(s) {
   if (s.type === "dir" && treeable(s.path) && SU.steps.some(x => x !== s && fsStep(x) && under(x.path, s.path + "/"))) return removeFs(s.path);
+  const users = s.type === "group" ? SU.steps.filter(u => u && u.type === "user" && Array.isArray(u.groups) && u.groups.includes(s.name)) : [];
+  if (users.length && confirm("Also take " + s.name + " out of the group list of " + users.length + (users.length === 1 ? " user" : " users") +
+      "?\n\nOtherwise creating " + (users.length === 1 ? "that user" : "those users") + " fails on the VMs unless the group already exists there."))
+    for (const u of users) u.groups = u.groups.filter(g => g !== s.name);
   SU.steps.splice(idxOf(s), 1); SU.sel = null; markDirty(); renderTree(); renderPane();
   say((KIND[s.type] || "Step") + " removed from the setup.");
   const f = exNav.querySelector('[data-add="' + s.type + '"]') || exNav.querySelector(".tn"); if (f) f.focus();
@@ -1811,7 +1826,7 @@ async function saveSetup() {
   try {
     const r = await api("POST", "/api/setups" + (SU.id != null ? "?id=" + encodeURIComponent(SU.id) : ""), { name, steps: SU.steps.map(clean) });
     if (r && r.id != null) SU.id = r.id;
-    SU.name = name; setDirty(false); syncEdMeta(); loadSetups();
+    SU.name = name; SU.err = null; setDirty(false); syncEdMeta(); loadSetups();
     return true;
   } catch (x) {
     if (x instanceof Unauth) return false;
