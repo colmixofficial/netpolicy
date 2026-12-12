@@ -12,7 +12,7 @@ J = {"content-type": "application/json"}
 @pytest.fixture()
 def c():
     with panel.db() as d:
-        for t in ("events", "machines", "groups", "setups", "jobs", "job_results"):
+        for t in ("events", "machines", "groups", "setups", "jobs", "job_results", "teachers"):
             d.execute(f"DELETE FROM {t}")
     panel._fails.clear()
     return TestClient(panel.app, base_url="https://testserver")
