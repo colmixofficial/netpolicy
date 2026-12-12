@@ -5,6 +5,9 @@
 #   sudo STRICT=1 bash -c "$(wget -qO- https://raw.githubusercontent.com/colmixofficial/netpolicy/main/install.sh)"
 #   sudo bash -c "$(wget -qO- https://raw.githubusercontent.com/colmixofficial/netpolicy/main/install.sh)" _ off
 #
+# Connect to a control panel instead of turning the lock on (the panel switches it):
+#   sudo SERVER=https://examlock.techlab.lu KEY=<enroll key> GROUP=313 bash -c "$(wget -qO- https://raw.githubusercontent.com/colmixofficial/netpolicy/main/install.sh)"
+#
 # Do not pipe it into sudo (wget ... | sudo bash): newer sudo versions then do not
 # pass the keyboard through, and the password prompt hangs.
 #
@@ -25,9 +28,13 @@ else
 fi
 head -n 1 "$tmp" | grep -q '^#!/usr/bin/env bash' || { echo "Download failed." >&2; exit 1; }
 
+if [[ -n ${SERVER:-} && -n ${KEY:-} ]]; then
+    set -- connect "$SERVER" "$KEY" ${GROUP:+"$GROUP"}
+fi
+
 # Passwords are typed on the terminal, not read from the pipe
 if { : </dev/tty; } 2>/dev/null; then
-    bash "$tmp" "${1:-on}" </dev/tty
+    bash "$tmp" "${1:-on}" "${@:2}" </dev/tty
 else
-    bash "$tmp" "${1:-on}"
+    bash "$tmp" "${1:-on}" "${@:2}"
 fi

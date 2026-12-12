@@ -264,3 +264,20 @@ exists and it is not running. Add `agent.py`, `agent.json` and the unit to
   and their attempts show up live
 - Local mode without a panel still works as before
 - README and this plan updated with anything that changed
+
+## Status (11.12.2026)
+
+Built: panel (`server/`, 14 pytest), Linux agent + `connect`/`disconnect`/`_apply`
+(`tests/test_agent.py`, `tests/test_shell.sh`), Windows panel mode (`ExamLock.ps1`, parsed
+and its panel functions run against the real panel with PowerShell 7 on Linux).
+
+Changed from the plan:
+- The compose file also joins the external `techlab-web` network (alias `examlock-web`):
+  Caddy runs in a container and cannot reach `127.0.0.1:8095` on the host.
+- Group names `all`, `.` and `..` are refused (URL clashes).
+- `_apply` re-reads `PORT` and `ALLOW_USERS` from the existing config, so a toggle from
+  the panel does not reset them.
+- `connect` always asks for the unlock password when one exists, not only when connected.
+
+Not yet run (needs real machines): Ubuntu VM test (plan test 2), Windows PC test (test 3),
+deployment on techlab.lu.

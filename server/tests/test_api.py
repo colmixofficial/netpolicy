@@ -1,0 +1,201 @@
+import os, sys, time
+os.environ.update(ADMIN_PASSWORD="teacher-pass", ENROLL_KEY="enroll-key-123456", SESSION_SECRET="s" * 32,
+                  DB_PATH=os.path.join(os.environ.get("TMPDIR", "/tmp"), f"examlock-test-{os.getpid()}.db"))
+sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+import pytest
+from fastapi.testclient import TestClient
+import app as panel
+
+J = {"content-type": "application/json"}
+
+
+@pytest.fixture()
+def c():
+    with panel.db() as d:
+        for t in ("events", "machines", "groups", "setups", "jobs", "job_results"):
+            d.execute(f"DELETE FROM {t}")
+    panel._fails.clear()
+    return TestClient(panel.app, base_url="https://testserver")
+
+
+def login(c):
+    assert c.post("/api/login", json={"password": "teacher-pass"}).status_code == 200
+
+
+def enroll(c, host="pc1", os_="linux", group="313"):
+    r = c.post("/api/agent/enroll", json={"key": "enroll-key-123456", "hostname": host, "os": os_, "group": group})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def poll(c, token, **body):
+    return c.post("/api/agent/poll", json={"state": "off", **body}, headers={"authorization": f"Bearer {token}"})
+
+
+def test_refuses_weak_config():
+    import subprocess
+    r = subprocess.run([sys.executable, "-c", "import app"], cwd=os.path.dirname(os.path.dirname(__file__)),
+                       env={"PATH": os.environ["PATH"], "ADMIN_PASSWORD": "short", "ENROLL_KEY": "x"}, capture_output=True)
+    assert r.returncode != 0
+
+
+def test_enroll_key(c):
+    r = c.post("/api/agent/enroll", json={"key": "nope", "hostname": "pc1", "os": "linux", "group": "313"})
+    assert r.status_code == 403
+    assert enroll(c)["token"]
+
+
+def test_reenroll_replaces_token(c):
+    a, b = enroll(c), enroll(c)
+    assert a["id"] == b["id"]
+    assert poll(c, a["token"]).status_code == 401
+    assert poll(c, b["token"]).status_code == 200
+
+
+def test_poll_bad_token(c):
+    assert poll(c, "garbage").status_code == 401
+    assert c.post("/api/agent/poll", json={"state": "off"}).status_code == 401
+
+
+def test_validation_rejects_injection(c):
+    k = "enroll-key-123456"
+    for bad in ({"hostname": "$(reboot)"}, {"group": "$(reboot)"}, {"group": "a;b"}, {"os": "mac"}, {"group": "all"}, {"group": ".."}, {"group": ".."}):
+        body = {"key": k, "hostname": "pc1", "os": "linux", "group": "313", **bad}
+        assert c.post("/api/agent/enroll", json=body).status_code == 400, bad
+    login(c)
+    enroll(c)
+    for v in ("$(reboot)", "a.lu; rm -rf /", "a.lu`id`", "a.lu\nb.lu;"):
+        assert c.post("/api/groups/313", json={"allow_hosts": v}, headers=J).status_code == 400, v
+    assert c.post("/api/groups/$(reboot)", json={"lock": True}, headers=J).status_code == 400
+    assert c.post("/api/groups/313", json={"allow_hosts": "a.lu  b-c.org"}, headers=J).status_code == 200
+
+
+def test_events_stored_and_counted(c):
+    login(c)
+    t = enroll(c)["token"]
+    c.post("/api/groups/313", json={"lock": True}, headers=J)
+    now = time.time() + 0.01   # events after the lock went on
+    ev = [{"t": now, "kind": "attempt", "text": "searched 'x' on www.google.com"},
+          {"t": now - 10 * 86400, "kind": "tamper", "text": "old clock"}, {"t": now, "kind": "weird", "text": "y" * 999}]
+    assert poll(c, t, state="on", users="313USER04", events=ev).json()["lock"] is True
+    assert poll(c, t, users="313USER04", events={"t": now, "kind": "attempt", "text": "single object"}).status_code == 200
+    o = c.get("/api/overview").json()
+    m = o["groups"][0]["machines"][0]
+    assert m["online"] and m["attempts"] == 2 and m["users"] == "313USER04" and m["state"] == "off"
+    kinds = [(e["kind"], len(e["text"])) for e in o["events"]]
+    assert ("info", 300) in kinds and ("tamper", 9) in kinds
+    assert abs([e for e in o["events"] if e["kind"] == "tamper"][0]["t"] - now) < 5   # clock far off -> server time
+    assert c.get(f"/api/overview?after={o['last_id']}").json()["events"] == []
+
+
+def test_toggle_settings_reach_agent(c):
+    login(c)
+    t = enroll(c)["token"]
+    assert poll(c, t).json() == {"lock": False, "strict": False, "allow_hosts": "", "notify": False, "poll": 5, "jobs": []}
+    c.post("/api/groups/313", json={"lock": True, "strict": True, "allow_hosts": "academy.lam.lu"}, headers=J)
+    c.post("/api/groups/313", json={"notify": True}, headers=J)
+    assert poll(c, t).json()["notify"] is True
+    c.post("/api/groups/313", json={"notify": False}, headers=J)
+    assert poll(c, t).json() == {"lock": True, "strict": True, "allow_hosts": "academy.lam.lu", "notify": False, "poll": 5, "jobs": []}
+    c.post("/api/groups/all", json={"lock": False}, headers=J)
+    assert poll(c, t).json()["lock"] is False
+
+
+def test_login_required_and_json_only(c):
+    assert c.get("/api/overview").status_code == 401
+    assert c.post("/api/login", json={"password": "wrong"}).status_code == 401
+    login(c)
+    assert c.get("/api/overview").status_code == 200
+    assert c.post("/api/groups/313", content="lock=1", headers={"content-type": "application/x-www-form-urlencoded"}).status_code == 415
+    assert c.post("/api/logout", json={}).status_code == 200
+
+
+def test_login_throttle(c):
+    for _ in range(5):
+        c.post("/api/login", json={"password": "wrong"})
+    assert c.post("/api/login", json={"password": "teacher-pass"}).status_code == 429
+
+
+def test_forged_and_expired_cookie(c):
+    for cookie in ("1.abc", f"{int(time.time()) - 5}.{panel.sign(int(time.time()) - 5).split('.')[1]}", "junk"):
+        c.cookies.clear()
+        c.cookies.set("session", cookie)
+        assert c.get("/api/overview").status_code == 401
+
+
+def test_group_machine_management(c):
+    login(c)
+    mid = enroll(c)["id"]
+    assert c.delete("/api/groups/313", headers=J).status_code == 409
+    assert c.post(f"/api/machines/{mid}", json={"group": "314"}, headers=J).status_code == 200
+    assert c.delete("/api/groups/313", headers=J).status_code == 200
+    assert [g["name"] for g in c.get("/api/overview").json()["groups"]] == ["314"]
+    assert c.delete(f"/api/machines/{mid}", headers=J).status_code == 200
+    assert c.delete("/api/groups/314", headers=J).status_code == 200
+
+
+def test_csv_and_clear(c):
+    login(c)
+    t = enroll(c)["token"]
+    poll(c, t, events=[{"t": time.time(), "kind": "attempt", "text": "=HYPERLINK(1)"}])
+    body = c.get("/api/events.csv").text
+    assert "'=HYPERLINK(1)" in body and body.startswith("time,group,machine,kind,text")
+    c.post("/api/events/clear", json={"group": "313"}, headers=J)
+    assert c.get("/api/overview").json()["events"] == []
+
+
+def test_offline_after_20s(c):
+    login(c)
+    t = enroll(c)["token"]
+    poll(c, t)
+    with panel.db() as d:
+        d.execute("UPDATE machines SET last_seen=?", (time.time() - 30,))
+    assert c.get("/api/overview").json()["groups"][0]["machines"][0]["online"] is False
+
+
+def test_healthz_and_headers(c):
+    r = c.get("/healthz")
+    assert r.json() == {"ok": True} and "frame-ancestors 'none'" in r.headers["content-security-policy"]
+
+
+GOOD = [{"type": "dir", "path": "/exam/files", "mode": "755"},
+        {"type": "file", "path": "/exam/files/a.txt", "content": "hi", "owner": "student", "group": "pupils"},
+        {"type": "group", "name": "pupils"}, {"type": "user", "name": "student", "password": "pw", "groups": ["pupils"]},
+        {"type": "delete", "path": "/home/student/old"}, {"type": "user_del", "name": "old"}, {"type": "group_del", "name": "oldg"}]
+BAD_STEPS = [{"type": "dir", "path": "/etc/cron.d"}, {"type": "dir", "path": "/exam/../etc"}, {"type": "dir", "path": "exam/x"},
+             {"type": "file", "path": "/home/x/$(id)"}, {"type": "file", "path": "/exam/a", "mode": "9999"},
+             {"type": "delete", "path": "/home/student"}, {"type": "delete", "path": "/home"}, {"type": "user", "name": "Root"},
+             {"type": "user", "name": "a;b"}, {"type": "user", "name": "x", "groups": ["sudo"]}, {"type": "group", "name": "docker"},
+             {"type": "user", "name": "x", "password": "a\nb"}, {"type": "bash", "cmd": "id"}, {"type": "dir", "path": "/exam/a b/\n"},
+             {"type": "file", "path": "/exam/a", "content": "x" * 70000}]
+
+
+def test_setup_validation(c):
+    login(c)
+    for st in BAD_STEPS:
+        r = c.post("/api/setups", json={"name": "x", "steps": [st]}, headers=J)
+        assert r.status_code == 400, st
+    assert c.post("/api/setups", json={"name": "x", "steps": []}, headers=J).status_code == 400
+    assert c.post("/api/setups", json={"name": "x", "steps": [GOOD[0], BAD_STEPS[0]]}, headers=J).json()["detail"].startswith("step 2")
+    assert c.post("/api/setups", json={"name": "ok", "steps": GOOD}, headers=J).status_code == 200
+
+
+def test_setup_job_flow(c):
+    login(c)
+    t1 = enroll(c, "pc1")["token"]; t2 = enroll(c, "pc2")["token"]; enroll(c, "winpc", "windows")
+    sid = c.post("/api/setups", json={"name": "Exam", "steps": GOOD}, headers=J).json()["id"]
+    assert c.post("/api/setups", json={"name": "Exam", "steps": GOOD}, headers=J).status_code == 409
+    assert c.post(f"/api/setups/{sid}/run", json={"group": "nope"}, headers=J).status_code == 409
+    assert c.post(f"/api/setups/{sid}/run", json={"group": "313", "mode": "x"}, headers=J).status_code == 400
+    run = c.post(f"/api/setups/{sid}/run", json={"group": "313", "mode": "apply"}, headers=J).json()
+    assert run["machines"] == 2                              # the Windows PC is skipped
+    job = poll(c, t1).json()["jobs"][0]
+    assert job["id"] == run["job"] and job["mode"] == "apply" and len(job["steps"]) == len(GOOD)
+    assert poll(c, t1, results=[{"job": job["id"], "ok": True, "log": "1 ok"}]).json()["jobs"] == []   # done: not offered again
+    poll(c, t2, results=[{"job": job["id"], "ok": False, "log": "2 FAILED: x"}])
+    jobs = c.get("/api/jobs").json()
+    assert {r["hostname"]: r["status"] for r in jobs[0]["results"]} == {"pc1": "ok", "pc2": "failed"}
+    assert poll(c, t2, results=[{"job": job["id"], "ok": True, "log": "late"}]).status_code == 200
+    assert {r["status"] for r in c.get("/api/jobs").json()[0]["results"]} == {"ok", "failed"}   # a result is final
+    assert c.delete(f"/api/setups/{sid}", headers=J).status_code == 200
+    assert c.get("/api/jobs").json()[0]["setup_name"] == "Exam"     # the job keeps its own copy of the steps
