@@ -162,3 +162,17 @@ def test_sync_status_and_machine_log(world):
     mid = ann.get("/api/overview").json()["groups"][0]["machines"][0]["id"]
     assert [e["text"] for e in ann.get(f"/api/machines/{mid}/events").json()] == ["x"]
     assert bob.get(f"/api/machines/{mid}/events").status_code == 404
+
+
+def test_app_center_adds_fixed_hosts(world):
+    admin, ann, bob, keys = world
+    tok = enroll(ann, keys["ann"], "a1").json()["token"]
+    H = {"authorization": "Bearer " + tok, **J}
+    ann.post("/api/groups/313", json={"lock": True, "allow_hosts": "moodle.lu"}, headers=J)
+    assert ann.post("/api/agent/poll", json={}, headers=H).json()["allow_hosts"] == "moodle.lu"
+    ann.post("/api/groups/313", json={"appstore": True}, headers=J)
+    hosts = ann.post("/api/agent/poll", json={}, headers=H).json()["allow_hosts"].split()
+    assert hosts[0] == "moodle.lu" and "api.snapcraft.io" in hosts and len(hosts) == len(set(hosts))
+    assert ann.get("/api/overview").json()["groups"][0]["appstore"] is True
+    assert bob.get("/api/overview").json()["groups"] == []
+    assert panel.ALLOW_RE.fullmatch(" ".join(hosts))   # what the agent will accept
