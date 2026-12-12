@@ -5,6 +5,7 @@ os.environ.setdefault("ADMIN_PASSWORD", "teacher-pass")
 os.environ.setdefault("ENROLL_KEY", "enroll-key-123456")
 os.environ.setdefault("SESSION_SECRET", "s" * 32)
 os.environ.setdefault("DB_PATH", os.path.join(os.environ.get("TMPDIR", "/tmp"), f"examlock-test-{os.getpid()}.db"))
+import time
 import pytest
 from fastapi.testclient import TestClient
 import app as panel
@@ -190,3 +191,14 @@ def test_machine_label(world):
     assert bob.post(f"/api/machines/{mid}", json={"label": "mine"}, headers=J).status_code == 404
     assert ann.post(f"/api/machines/{mid}", json={"group": "314"}, headers=J).status_code == 200   # label kept
     assert ann.get("/api/overview").json()["groups"][-1]["machines"][0]["label"] == "Desk 12"
+
+
+def test_tamper_flag_in_overview(world):
+    admin, ann, bob, keys = world
+    tok = enroll(ann, keys["ann"], "a1").json()["token"]
+    ann.post("/api/groups/313", json={"lock": True}, headers=J)
+    m = lambda: ann.get("/api/overview").json()["groups"][0]["machines"][0]["tamper"]
+    assert m() is False
+    ann.post("/api/agent/poll", json={"events": [{"t": time.time(), "kind": "tamper", "text": "rules removed"}]},
+             headers={"authorization": "Bearer " + tok, **J})
+    assert m() is True

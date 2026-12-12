@@ -513,6 +513,10 @@ def overview(after: int = 0, uid: int = Depends(teacher)):
             """SELECT e.machine_id, COUNT(*) n FROM events e JOIN machines m ON m.id=e.machine_id
                JOIN groups g ON g.name=m.grp AND g.owner=m.owner
                WHERE m.owner=? AND e.kind='attempt' AND e.t>=g.lock_since GROUP BY e.machine_id""", (uid,))}
+        tampered = {r["machine_id"] for r in c.execute(
+            """SELECT DISTINCT e.machine_id FROM events e JOIN machines m ON m.id=e.machine_id
+               JOIN groups g ON g.name=m.grp AND g.owner=m.owner
+               WHERE m.owner=? AND e.kind='tamper' AND e.t>=g.lock_since""", (uid,))}
         by_group: dict[str, list] = {g["name"]: [] for g in groups}
         gmap = {g["name"]: g for g in groups}
         for m in c.execute("SELECT * FROM machines WHERE owner=? ORDER BY hostname COLLATE NOCASE", (uid,)):
@@ -531,7 +535,7 @@ def overview(after: int = 0, uid: int = Depends(teacher)):
             by_group.setdefault(m["grp"], []).append({
                 "id": m["id"], "hostname": m["hostname"], "label": m["label"], "os": m["os"], "online": now - (m["last_seen"] or 0) < ONLINE_SECS,
                 "state": m["state"], "users": m["users"], "ip": m["ip"], "version": m["version"],
-                "last_seen": m["last_seen"], "attempts": counts.get(m["id"], 0), "sync": sync})
+                "last_seen": m["last_seen"], "attempts": counts.get(m["id"], 0), "tamper": m["id"] in tampered, "sync": sync})
         sql = """SELECT e.id, e.t, e.kind, e.text, e.machine_id, m.hostname, m.grp AS grp FROM events e
                  JOIN machines m ON m.id=e.machine_id WHERE m.owner=? AND e.id>? ORDER BY e.id"""
         rows = c.execute(sql + " LIMIT 200", (uid, after)).fetchall() if after else \

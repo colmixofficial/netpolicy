@@ -1117,7 +1117,7 @@ try { view = localStorage.getItem(VKEY); } catch (_) {}
 if (view !== "tiles" && view !== "list") view = null;     // decided on the first overview: List above 8 machines
 let tab = readHash(), fq = "", ff = "all", feedAll = false, shownIds = new Set(), sumKey = "", tabSeq = 0, byId = new Map();
 const sel = new Set(), tabEls = new Map();
-// shortcut: tamper is known only from events this page has loaded (last 100 + new ones); add a per-machine count to /api/overview to make it exact
+// the panel reports tamper since the lock went on; live feed events only make it show sooner
 const tamperT = new Map();            // machine id -> time of its latest tamper event
 function readHash() { let h = location.hash.slice(1); try { h = decodeURIComponent(h); } catch (_) { h = ""; } return /^all$/i.test(h) ? "" : h; }
 function curTab() { return tab && cards.has(tab) ? tab : ""; }   // a hash naming no group shows All
@@ -1298,7 +1298,7 @@ function renderGroups(groups) {
   if (!view) view = byId.size > 8 ? "list" : "tiles";
   box.className = "v-" + view;
   groups.forEach((g, i) => {
-    for (const m of g.machines) m.tamper = (tamperT.get(m.id) ?? -1) >= (g.lock_since || 0);
+    for (const m of g.machines) m.tamper = m.tamper || (tamperT.get(m.id) ?? -1) >= (g.lock_since || 0);
     seen.add(g.name);
     let c = cards.get(g.name);
     if (!c) { c = buildCard(g.name); cards.set(g.name, c); }
