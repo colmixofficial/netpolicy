@@ -8,6 +8,7 @@ services:
       DB_PATH: /data/examlock.db
     volumes:
       - examlock-data:/data
+      - ../netpolicy.sh:/app/netpolicy.sh:ro   # served to agents for "Update agents"
     ports:
       - "127.0.0.1:8095:8000"
     mem_limit: 256m

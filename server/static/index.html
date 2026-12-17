@@ -135,6 +135,8 @@
     margin:.2rem 1rem .9rem; padding:.65rem .85rem; background:#1c0b40; border:1px solid var(--line); border-radius:8px;
   }
   .g-toggles { display:flex; flex-wrap:wrap; gap:.35rem; }
+  .g-toggles .upd { min-height:34px; border-radius:999px; font-size:.82rem; letter-spacing:.04em; }
+  .upd-m { border-style:dashed; color:var(--cyan); }
   .g-opts .strict { display:inline-flex; gap:.4rem; min-height:34px; padding:.1rem .65rem .1rem .45rem; border:2px solid var(--line2); border-radius:999px; font-size:.82rem; letter-spacing:.04em; line-height:1; white-space:nowrap; }
   .g-opts .strict input { width:17px; height:17px; margin:0; }
   .g-opts .strict:has(input:checked) { border-color:var(--yellow); background:#ffd60a1f; color:var(--yellow); }
@@ -241,6 +243,8 @@
   .m .nm { display:grid; min-width:0; line-height:1.2; }
   .m .nm b, .m .nm small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .m .nm small { font-weight:400; font-size:.72rem; color:var(--muted); }
+  .m .nm .nl { display:flex; align-items:center; gap:.35rem; min-width:0; }
+  .clone { flex:none; padding:0 .35rem; border:1px solid var(--line2); border-radius:4px; font-family:var(--mono); font-size:.62rem; font-weight:700; letter-spacing:.06em; text-transform:uppercase; line-height:1.45; color:var(--muted); cursor:help; }
   .pick { position:relative; z-index:1; display:grid; place-items:center; width:28px; height:28px; margin:-5px; cursor:pointer; }
   .m.picked { box-shadow:0 0 0 3px var(--yellow) !important; }
   .m .user { font-size:.82rem; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
@@ -829,6 +833,7 @@
             <button class="fchip" type="button" data-f="locked" aria-pressed="false">Locked</button>
             <button class="fchip" type="button" data-f="open" aria-pressed="false">Open</button>
             <button class="fchip" type="button" data-f="attention" aria-pressed="false" title="Has blocked attempts or a tamper alert">Attention</button>
+            <button class="fchip" type="button" data-f="clone" aria-pressed="false" title="VMs detected as clones of another machine" hidden>Clones</button>
           </div>
           <p class="fcount" id="fCount" aria-live="polite"></p>
           <div class="vtoggle" role="group" aria-label="View">
@@ -1098,11 +1103,13 @@ const lockSvg = locked => {
 function dispName(m) { return (m.label || "").trim() || m.hostname; }
 function mKind(m) { return !m.online ? "off" : m.state === "on" ? "locked" : "open"; }
 function needsAttn(m) { return !!(m.attempts || m.tamper); }
+// Linux agent differs from the one the panel ships (v = overview agent_version); Windows agents ("win-…") update another way
+function needsUpdate(m, v) { const mv = m.version || ""; return !!v && m.os !== "windows" && !mv.startsWith("win-") && mv !== v; }
 function mRank(m) { return m.tamper ? 0 : m.attempts ? 1 : !m.online ? 2 : 3; }
 function sortMachines(ms) { return ms.slice().sort((a, b) => mRank(a) - mRank(b)); }   // stable: server order (hostname) within a rank
 function matchFilter(m, q, f) {
   const k = mKind(m);
-  if (f === "offline" ? k !== "off" : f === "locked" ? k !== "locked" : f === "open" ? k !== "open" : f === "attention" ? !needsAttn(m) : false) return false;
+  if (f === "offline" ? k !== "off" : f === "locked" ? k !== "locked" : f === "open" ? k !== "open" : f === "attention" ? !needsAttn(m) : f === "clone" ? !m.clone : false) return false;
   q = (q || "").trim().toLowerCase();
   return !q || [m.label, m.hostname, m.users].some(s => (s || "").toLowerCase().includes(q));
 }
@@ -1195,8 +1202,11 @@ $("#toNewGroup").addEventListener("click", () => {
   const i = $("#newGroupName"); i.scrollIntoView({ block: "center", behavior: still ? "auto" : "smooth" }); i.focus({ preventScroll: true });
 });
 
-const FLABEL = { offline: "Offline", locked: "Locked", open: "Open", attention: "Attention" };
+const FLABEL = { offline: "Offline", locked: "Locked", open: "Open", attention: "Attention", clone: "Clones" };
 function applyFilter() {
+  const anyClone = [...byId.values()].some(m => m.clone), cc = $('.fchip[data-f="clone"]');
+  if (cc.hidden === anyClone) cc.hidden = !anyClone;
+  if (!anyClone && ff === "clone") setFilter("all");      // last clone gone: do not leave an invisible chip active
   const cur = curTab(), fil = filtering();
   let shown = 0, total = 0; shownIds = new Set();
   for (const [name, c] of cards) {
@@ -1362,7 +1372,8 @@ function buildCard(name) {
   const gll = el("label", "strict"), glb = el("input"); glb.type = "checkbox";
   gll.append(glb, "APP LOG", el("small", null, "log which programs students open and close"));
   for (const l of [sl, nl, abl, gll]) { const d = l.querySelector("small"); d.className = "sr"; l.title = d.textContent; }   // description: tooltip + screen readers
-  tg.append(sl, nl, abl, gll);
+  const upd = el("button", "btn small upd", "Update agents"); upd.type = "button"; upd.hidden = true;
+  tg.append(sl, nl, abl, gll, upd);
   const al = el("label", "field allow"), ai = el("input", "input");
   ai.type = "text"; ai.placeholder = "e.g. moodle.lu edulabo.lu"; ai.autocomplete = "off"; ai.spellcheck = false;
   ai.setAttribute("enterkeyhint", "done");
@@ -1378,7 +1389,7 @@ function buildCard(name) {
   empty.append(el("span", null, "No machines in this group."), del);
   root.append(head, opts, lh, list, empty);
 
-  const c = { root, name, count, lock, knob, lb, ls, cb, nb, ab, glb, ai, al, hint, sy, lh, list, empty, sig: "", g: null, savedAt: 0, syncKey: "" };
+  const c = { root, name, count, lock, knob, lb, ls, cb, nb, ab, glb, upd, ai, al, hint, sy, lh, list, empty, sig: "", g: null, savedAt: 0, syncKey: "" };
   // a setting the machines enforce changed: show "waiting" until an overview that started after the save says otherwise
   const send = body => act(async () => { await api("POST", gpath(name), body); c.savedAt = Date.now(); if (c.g) renderSync(c, c.g); });
 
@@ -1406,6 +1417,19 @@ function buildCard(name) {
   ai.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); save(); } if (e.key === "Escape") { ai.value = ai.dataset.saved || ""; al.classList.remove("bad"); } });
   ai.addEventListener("blur", save);
   del.addEventListener("click", () => act(() => api("DELETE", gpath(name))));
+  upd.addEventListener("click", async () => {
+    const v = data && data.agent_version, n = c.g ? c.g.machines.filter(m => needsUpdate(m, v)).length : 0;
+    if (!n || !confirm("Install agent " + v + " on " + n + " Linux " + (n === 1 ? "machine" : "machines") + " of group " + name +
+        "? Each agent restarts once; the lock stays as it is.")) return;
+    upd.disabled = true;
+    try {
+      const r = await api("POST", gpath(name) + "/update", {});
+      const k = Array.isArray(r.machines) ? r.machines.length : r.machines;
+      toast("Updating the agent on " + k + " Linux " + (k === 1 ? "VM" : "VMs") + " in " + name + ". Progress under Setups.");
+      if (suPanel.hidden) openSetups(); else { jobsSig = ""; pollJobs(); }
+    } catch (x) { if (!(x instanceof Unauth)) toast(x.message || "Request failed"); }
+    finally { upd.disabled = false; poll(true); }
+  });
   return c;
 }
 
@@ -1452,10 +1476,13 @@ function updateCard(c, g) {
   c.count.textContent = g.machines.length + (g.machines.length === 1 ? " machine" : " machines") + " · " + on + " online";
   c.empty.hidden = g.machines.length > 0;
   c.g = g; renderSync(c, g);
+  const av = (data && data.agent_version) || "", nUpd = g.machines.filter(m => needsUpdate(m, av)).length;
+  c.upd.hidden = !nUpd;
+  c.upd.title = nUpd ? "Install agent " + av + " on " + nMach(nUpd) + " (Linux)" : "";
 
   const now = (data && data.now) || Date.now() / 1000;
   const ms = sortMachines(g.machines);
-  const sig = JSON.stringify([view, g.lock, ms.map(m => [m.id, m.label, m.hostname, m.os, m.online, m.state, m.users, m.attempts, m.sync, m.tamper])]);
+  const sig = JSON.stringify([view, g.lock, av, ms.map(m => [m.id, m.label, m.hostname, m.os, m.online, m.state, m.users, m.attempts, m.sync, m.tamper, m.clone, m.version])]);
   if (sig !== c.sig) {
     const prevAtt = new Map([...c.list.children].map(li => [li.dataset.id, +li.dataset.att]));
     const a = document.activeElement, fli = c.list.contains(a) ? a.closest("li") : null;
@@ -1468,6 +1495,10 @@ function updateCard(c, g) {
   }
 }
 
+const CLONE_TIP = "Cloned VM: the panel gave it its own name and ID automatically";
+function cloneBadge() { const s = el("span", "clone", "Clone"); s.title = CLONE_TIP; return s; }
+const agentV = () => (data && data.agent_version) || "";
+function updBadge(m) { const s = el("span", "clone upd-m", "Update"); s.title = "Agent " + (m.version || "?") + ", panel has " + agentV(); return s; }
 const SYNC_SHORT = { ok: "✓ applied", pending: "waiting…", unknown: "old agent", offline: "when back", "n/a": "lock only" };
 function machineItem(m, g, prevAtt, now) {
   const kind = mKind(m), name = dispName(m), user = (m.users || "").trim(), osName = m.os === "windows" ? "Windows" : "Linux";
@@ -1480,14 +1511,18 @@ function machineItem(m, g, prevAtt, now) {
   pick.append(cb);
 
   const b = el("button", "m-open"); b.type = "button";
-  const nm = el("span", "nm"); nm.append(el("b", null, name));
+  const nm = el("span", "nm"), nl = el("span", "nl"); nl.append(el("b", null, name));
+  if (m.clone) nl.append(cloneBadge());
+  const old = needsUpdate(m, agentV());
+  if (old) nl.append(updBadge(m));
+  nm.append(nl);
   if (name !== m.hostname) nm.append(el("small", null, m.hostname));
   b.append(osIcon(m.os), nm);
   b.title = m.hostname + (user ? " · " + user : "") + " · " + osName;
   const status = kind === "off" ? "offline" : kind === "locked" ? "locked" : "open";
   b.setAttribute("aria-label", name + (name !== m.hostname ? " (" + m.hostname + ")" : "") + ", " + osName + ", " + status +
     (user ? ", user " + user : "") + (m.attempts ? ", " + m.attempts + (m.attempts === 1 ? " attempt" : " attempts") : "") +
-    (m.tamper ? ", tamper alert" : "") + (m.sync === "pending" ? ", settings not applied yet" : "") + ". Open for its log, name, group.");
+    (m.tamper ? ", tamper alert" : "") + (m.clone ? ", cloned VM" : "") + (old ? ", agent update available" : "") + (m.sync === "pending" ? ", settings not applied yet" : "") + ". Open for its log, name, group.");
   b.addEventListener("click", () => openDialog(byId.get(m.id) || m, b));
 
   const st = el("span", "st", status.toUpperCase());
@@ -1682,12 +1717,15 @@ $("#mLogRefresh").addEventListener("click", loadLog);
 function fillDialog() {
   const m = current;
   const t = $("#mTitle"), name = dispName(m); t.replaceChildren(osIcon(m.os), el("span", null, name));
+  if (m.clone) t.append(cloneBadge());
+  const old = needsUpdate(m, agentV());
+  if (old) t.append(updBadge(m));
   if (name !== m.hostname) t.append(el("small", "m-host", m.hostname));
   const rows = [
     ["Hostname", m.hostname], ["Group", m.grp], ["Status", !m.online ? "offline" : m.state === "on" ? "locked" : "open"],
     ["Last seen", seenAgo(m, (data && data.now) || Date.now() / 1000)],
     ["User", (m.users || "").trim() || "none"], ["System", m.os === "windows" ? "Windows" : "Linux"],
-    ["IP", m.ip || "?"], ["Agent", m.version || "?"], ["Attempts", String(m.attempts || 0) + " since lock on"],
+    ["IP", m.ip || "?"], ["Agent", (m.version || "?") + (old ? " (panel has " + agentV() + ")" : "")], ["Attempts", String(m.attempts || 0) + " since lock on"],
     ["Settings", SYNC[m.sync] || "?"],
   ];
   $("#mInfo").replaceChildren(...rows.flatMap(([k, v]) => [el("dt", null, k), el("dd", null, v)]));

@@ -95,7 +95,7 @@ def validate_step(st):
     elif t == "user_del":
         out["name"] = _name(st.get("name"))
         out["remove_home"] = bool(st.get("remove_home", True))
-    elif t in ("logout", "reboot"):   # no fields: the agent runs them after all other steps
+    elif t in ("logout", "reboot", "update"):   # no fields: the agent runs them after all other steps
         pass
     else:
         raise ValueError("unknown step type")
@@ -127,7 +127,7 @@ CREATE TABLE IF NOT EXISTS groups(owner INT NOT NULL DEFAULT 0, name TEXT NOT NU
   appstore INT NOT NULL DEFAULT 0, applog INT NOT NULL DEFAULT 0, PRIMARY KEY(owner, name));
 CREATE TABLE IF NOT EXISTS machines(id INTEGER PRIMARY KEY AUTOINCREMENT, hostname TEXT NOT NULL, os TEXT NOT NULL,
   grp TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, created REAL, last_seen REAL DEFAULT 0, state TEXT DEFAULT 'off',
-  users TEXT DEFAULT '', ip TEXT DEFAULT '', version TEXT DEFAULT '', owner INT NOT NULL DEFAULT 0, applied TEXT, label TEXT NOT NULL DEFAULT '', boot TEXT NOT NULL DEFAULT '', UNIQUE(hostname, os));
+  users TEXT DEFAULT '', ip TEXT DEFAULT '', version TEXT DEFAULT '', owner INT NOT NULL DEFAULT 0, applied TEXT, label TEXT NOT NULL DEFAULT '', boot TEXT NOT NULL DEFAULT '', agent_name TEXT NOT NULL DEFAULT '', dup INT NOT NULL DEFAULT 0, UNIQUE(hostname, os));
 CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY AUTOINCREMENT, machine_id INT NOT NULL, t REAL NOT NULL,
   kind TEXT NOT NULL, text TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS setups(id INTEGER PRIMARY KEY AUTOINCREMENT, owner INT NOT NULL DEFAULT 0, name TEXT NOT NULL, steps TEXT NOT NULL,
@@ -149,6 +149,10 @@ def migrate(c):
         c.execute("ALTER TABLE groups ADD COLUMN applog INT NOT NULL DEFAULT 0")
     if "label" not in cols("machines"):
         c.execute("ALTER TABLE machines ADD COLUMN label TEXT NOT NULL DEFAULT ''")
+    if "dup" not in cols("machines"):
+        c.execute("ALTER TABLE machines ADD COLUMN dup INT NOT NULL DEFAULT 0")
+    if "agent_name" not in cols("machines"):
+        c.execute("ALTER TABLE machines ADD COLUMN agent_name TEXT NOT NULL DEFAULT ''")
     if "boot" not in cols("machines"):
         c.execute("ALTER TABLE machines ADD COLUMN boot TEXT NOT NULL DEFAULT ''")
     if "applied" not in cols("machines"):
@@ -307,7 +311,6 @@ class Enroll(BaseModel):
     os: str
     group: str = "Default"
     prev: str = ""      # the token this machine used before: tells a reconnect from a clone
-    clone: bool = False  # the agent saw another machine use its token: never take over, get a new name
 
 
 LIVE_SECS = 30    # a machine name seen this recently belongs to a running machine
@@ -340,15 +343,15 @@ def enroll(body: Enroll):
                 break
             if row["owner"] != owner:   # a machine name belongs to one teacher: no taking over another's machine
                 bad("this machine name is already used by another account", 409)
-            same = bool(body.prev) and not body.clone and hmac.compare_digest(sha(body.prev), row["token_hash"])
+            same = bool(body.prev) and hmac.compare_digest(sha(body.prev), row["token_hash"])
             if same or now - max(row["last_seen"] or 0, row["created"] or 0) > LIVE_SECS:
                 break   # the same machine again, or a name nobody uses any more
         else:
             bad("too many machines with this name", 409)
         c.execute("INSERT OR IGNORE INTO groups(owner, name, updated) VALUES(?, ?, ?)", (owner, group, now))
-        c.execute("""INSERT INTO machines(hostname, os, grp, token_hash, created, owner) VALUES(?,?,?,?,?,?)
-                     ON CONFLICT(hostname, os) DO UPDATE SET token_hash=excluded.token_hash, grp=excluded.grp, created=excluded.created, boot=''""",
-                  (name, body.os, group, sha(token), now, owner))
+        c.execute("""INSERT INTO machines(hostname, os, grp, token_hash, created, owner, dup) VALUES(?,?,?,?,?,?,?)
+                     ON CONFLICT(hostname, os) DO UPDATE SET token_hash=excluded.token_hash, grp=excluded.grp, created=excluded.created, boot='', dup=excluded.dup""",
+                  (name, body.os, group, sha(token), now, owner, int(n > 1)))
         mid = c.execute("SELECT id FROM machines WHERE hostname=? AND os=?", (name, body.os)).fetchone()["id"]
     return {"id": mid, "token": token}
 
@@ -359,6 +362,7 @@ class Poll(BaseModel):
     version: str = ""
     events: Any = None
     results: Any = None
+    name: Optional[str] = None   # PC name typed on the machine (sudo netpolicy name); None = old agent
     boot: str = ""        # boot id of the machine: differs between clones that share one token
     applied: Any = None   # {"strict": bool, "hosts": str} the machine really enforces now; absent from old agents
 
@@ -379,17 +383,28 @@ def poll(body: Poll, request: Request):
     if not isinstance(events, list):
         events = []
     with db() as c:
-        m = c.execute("SELECT id, grp, os, owner, boot, last_seen FROM machines WHERE token_hash=?", (sha(token),)).fetchone() if token else None
+        m = c.execute("SELECT id, hostname, grp, os, owner, boot, last_seen, agent_name FROM machines WHERE token_hash=?", (sha(token),)).fetchone() if token else None
         if not m:
             bad("unknown token", 401)
         boot = _text(body.boot, 64)
         if boot and m["boot"] and boot != m["boot"] and now - (m["last_seen"] or 0) < CLONE_SECS:
-            bad("clone", 409)   # another boot is using this token right now: the agent must enroll again
+            # Another boot uses this token right now: a cloned VM. It gets its own row (name-2, name-3 ...) and token, marked as clone.
+            for n in range(2, 100):
+                name = f"{m['hostname'][:58]}-{n}"
+                if not c.execute("SELECT 1 FROM machines WHERE hostname=? AND os=?", (name, m["os"])).fetchone():
+                    break
+            new = secrets.token_urlsafe(32)
+            c.execute("INSERT INTO machines(hostname, os, grp, token_hash, created, owner, boot, dup) VALUES(?,?,?,?,?,?,?,1)",
+                      (name, m["os"], m["grp"], sha(new), now, m["owner"], boot))
+            return {"token": new, "lock": False, "strict": False, "allow_hosts": "", "notify": False, "applog": False, "poll": 2, "jobs": []}
         ip = request.client.host if request.client else ""
         ap = body.applied
         ap = json.dumps([bool(ap.get("strict")), " ".join(_text(ap.get("hosts"), 500).split())]) if isinstance(ap, dict) else None
         c.execute("UPDATE machines SET last_seen=?, state=?, users=?, ip=?, version=?, applied=?, boot=? WHERE id=?",
                   (now, "on" if body.state == "on" else "off", _text(users, 200), ip, _text(body.version, 40), ap, boot or m["boot"], m["id"]))
+        name = body.name if isinstance(body.name, str) and LABEL_RE.fullmatch(body.name.strip()) else None
+        if name is not None and name.strip() != m["agent_name"]:   # a new local name wins once; the panel can rename again later
+            c.execute("UPDATE machines SET agent_name=?, label=? WHERE id=?", (name.strip(), name.strip(), m["id"]))
         for e in events[:500]:
             if not isinstance(e, dict):
                 continue
@@ -561,13 +576,13 @@ def overview(after: int = 0, uid: int = Depends(teacher)):
             by_group.setdefault(m["grp"], []).append({
                 "id": m["id"], "hostname": m["hostname"], "label": m["label"], "os": m["os"], "online": now - (m["last_seen"] or 0) < ONLINE_SECS,
                 "state": m["state"], "users": m["users"], "ip": m["ip"], "version": m["version"],
-                "last_seen": m["last_seen"], "attempts": counts.get(m["id"], 0), "tamper": m["id"] in tampered, "sync": sync})
+                "last_seen": m["last_seen"], "attempts": counts.get(m["id"], 0), "tamper": m["id"] in tampered, "sync": sync, "clone": bool(m["dup"])})
         sql = """SELECT e.id, e.t, e.kind, e.text, e.machine_id, m.hostname, m.grp AS grp FROM events e
                  JOIN machines m ON m.id=e.machine_id WHERE m.owner=? AND e.id>? ORDER BY e.id"""
         rows = c.execute(sql + " LIMIT 200", (uid, after)).fetchall() if after else \
             c.execute(sql.replace("ORDER BY e.id", "AND e.kind!='app' ORDER BY e.id DESC") + " LIMIT 100", (uid, 0)).fetchall()[::-1]   # first load: app lines must not push attempts out
         last = c.execute("SELECT COALESCE(MAX(e.id),0) n FROM events e JOIN machines m ON m.id=e.machine_id WHERE m.owner=?", (uid,)).fetchone()["n"]
-    return {"now": now, "last_id": last, "events": [dict(r) for r in rows],
+    return {"now": now, "last_id": last, "agent_version": agent_version(), "events": [dict(r) for r in rows],
             "groups": [{**g, "lock": bool(g["lock"]), "strict": bool(g["strict"]), "notify": bool(g["notify"]), "appstore": bool(g["appstore"]), "applog": bool(g["applog"]), "machines": by_group[g["name"]]} for g in groups]}
 
 
@@ -777,6 +792,43 @@ def setup_run(sid: int, body: RunIn, uid: int = Depends(teacher)):
                         (st["name"], body.group, body.mode, st["steps"], time.time(), uid)).lastrowid
         c.executemany("INSERT INTO job_results(job_id, machine_id) VALUES(?,?)", [(jid, m["id"]) for m in ms])
     return {"job": jid, "machines": len(ms)}
+
+
+AGENT_SCRIPT = Path(os.environ.get("AGENT_SCRIPT", "/app/netpolicy.sh"))   # mounted from the repo checkout
+
+
+def agent_version() -> str:
+    try:
+        m = re.search(rb"^VERSION=([0-9.]+)", AGENT_SCRIPT.read_bytes(), re.M)
+        return m.group(1).decode() if m else ""
+    except OSError:
+        return ""
+
+
+@app.get("/api/agent/script")
+def agent_script(request: Request):
+    auth = request.headers.get("authorization", "")
+    token = auth[7:] if auth.lower().startswith("bearer ") else ""
+    with db() as c:
+        if not token or not c.execute("SELECT 1 FROM machines WHERE token_hash=?", (sha(token),)).fetchone():
+            bad("unknown token", 401)
+    if not agent_version():
+        bad("no agent script on this panel", 404)
+    return Response(AGENT_SCRIPT.read_bytes(), media_type="text/plain")
+
+
+@app.post("/api/groups/{name}/update")
+def group_update(name: str, uid: int = Depends(teacher)):
+    """Ask every Linux machine of the group to install the agent version this panel serves."""
+    name = check_group(name)
+    with db() as c:
+        ms = c.execute("SELECT id FROM machines WHERE grp=? AND os='linux' AND owner=?", (name, uid)).fetchall()
+        if not ms:
+            bad("no Linux machines in this group", 409)
+        jid = c.execute("INSERT INTO jobs(setup_name, grp, mode, steps, created, owner) VALUES(?,?,?,?,?,?)",
+                        ("Update agents", name, "apply", json.dumps([{"type": "update"}]), time.time(), uid)).lastrowid
+        c.executemany("INSERT INTO job_results(job_id, machine_id) VALUES(?,?)", [(jid, m["id"]) for m in ms])
+    return {"job": jid, "machines": len(ms), "version": agent_version()}
 
 
 @app.get("/api/jobs")
