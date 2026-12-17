@@ -22,8 +22,8 @@ def login(c):
     assert c.post("/api/login", json={"password": "teacher-pass"}).status_code == 200
 
 
-def enroll(c, host="pc1", os_="linux", group="313"):
-    r = c.post("/api/agent/enroll", json={"key": "enroll-key-123456", "hostname": host, "os": os_, "group": group})
+def enroll(c, host="pc1", os_="linux", group="313", **extra):
+    r = c.post("/api/agent/enroll", json={"key": "enroll-key-123456", "hostname": host, "os": os_, "group": group, **extra})
     assert r.status_code == 200, r.text
     return r.json()
 
@@ -46,10 +46,29 @@ def test_enroll_key(c):
 
 
 def test_reenroll_replaces_token(c):
-    a, b = enroll(c), enroll(c)
+    a = enroll(c)
+    b = enroll(c, prev=a["token"])   # connect run again on the same machine
     assert a["id"] == b["id"]
     assert poll(c, a["token"]).status_code == 401
     assert poll(c, b["token"]).status_code == 200
+
+
+def test_clone_gets_own_name_and_token(c):
+    a = enroll(c)
+    b = enroll(c)                          # same hostname, no prev token: a cloned VM
+    assert a["id"] != b["id"]
+    assert poll(c, a["token"], boot="A").status_code == 200
+    assert poll(c, b["token"], boot="B").status_code == 200
+    login(c)
+    names = sorted(m["hostname"] for g in c.get("/api/overview").json()["groups"] for m in g["machines"])
+    assert names == ["pc1", "pc1-2"]
+
+
+def test_shared_token_two_boots_is_409(c):
+    a = enroll(c)
+    assert poll(c, a["token"], boot="A").status_code == 200
+    assert poll(c, a["token"], boot="B").status_code == 409   # a clone polls inside the window
+    assert enroll(c, clone=True)["id"] != a["id"]
 
 
 def test_poll_bad_token(c):

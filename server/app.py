@@ -125,7 +125,7 @@ CREATE TABLE IF NOT EXISTS groups(owner INT NOT NULL DEFAULT 0, name TEXT NOT NU
   appstore INT NOT NULL DEFAULT 0, PRIMARY KEY(owner, name));
 CREATE TABLE IF NOT EXISTS machines(id INTEGER PRIMARY KEY AUTOINCREMENT, hostname TEXT NOT NULL, os TEXT NOT NULL,
   grp TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, created REAL, last_seen REAL DEFAULT 0, state TEXT DEFAULT 'off',
-  users TEXT DEFAULT '', ip TEXT DEFAULT '', version TEXT DEFAULT '', owner INT NOT NULL DEFAULT 0, applied TEXT, label TEXT NOT NULL DEFAULT '', UNIQUE(hostname, os));
+  users TEXT DEFAULT '', ip TEXT DEFAULT '', version TEXT DEFAULT '', owner INT NOT NULL DEFAULT 0, applied TEXT, label TEXT NOT NULL DEFAULT '', boot TEXT NOT NULL DEFAULT '', UNIQUE(hostname, os));
 CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY AUTOINCREMENT, machine_id INT NOT NULL, t REAL NOT NULL,
   kind TEXT NOT NULL, text TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS setups(id INTEGER PRIMARY KEY AUTOINCREMENT, owner INT NOT NULL DEFAULT 0, name TEXT NOT NULL, steps TEXT NOT NULL,
@@ -145,6 +145,8 @@ def migrate(c):
         c.execute("ALTER TABLE groups ADD COLUMN notify INT NOT NULL DEFAULT 0")
     if "label" not in cols("machines"):
         c.execute("ALTER TABLE machines ADD COLUMN label TEXT NOT NULL DEFAULT ''")
+    if "boot" not in cols("machines"):
+        c.execute("ALTER TABLE machines ADD COLUMN boot TEXT NOT NULL DEFAULT ''")
     if "applied" not in cols("machines"):
         c.execute("ALTER TABLE machines ADD COLUMN applied TEXT")
     for t in ("machines", "jobs"):
@@ -300,6 +302,12 @@ class Enroll(BaseModel):
     hostname: str
     os: str
     group: str = "Default"
+    prev: str = ""      # the token this machine used before: tells a reconnect from a clone
+    clone: bool = False  # the agent saw another machine use its token: never take over, get a new name
+
+
+LIVE_SECS = 30    # a machine name seen this recently belongs to a running machine
+CLONE_SECS = 12   # two boots polling with one token inside this window: a cloned VM
 
 
 @app.post("/api/agent/enroll")
@@ -320,14 +328,24 @@ def enroll(body: Enroll):
     token = secrets.token_urlsafe(32)
     now = time.time()
     with db() as c:
-        old = c.execute("SELECT owner FROM machines WHERE hostname=? AND os=?", (body.hostname, body.os)).fetchone()
-        if old and old["owner"] != owner:   # a machine name belongs to one teacher: no taking over another's machine
-            bad("this machine name is already used by another account", 409)
+        # A cloned VM brings its template's hostname: a live machine keeps its name, the newcomer becomes name-2, name-3, ...
+        for n in range(1, 100):
+            name = body.hostname if n == 1 else f"{body.hostname[:58]}-{n}"
+            row = c.execute("SELECT id, owner, token_hash, last_seen, created FROM machines WHERE hostname=? AND os=?", (name, body.os)).fetchone()
+            if not row:
+                break
+            if row["owner"] != owner:   # a machine name belongs to one teacher: no taking over another's machine
+                bad("this machine name is already used by another account", 409)
+            same = bool(body.prev) and not body.clone and hmac.compare_digest(sha(body.prev), row["token_hash"])
+            if same or now - max(row["last_seen"] or 0, row["created"] or 0) > LIVE_SECS:
+                break   # the same machine again, or a name nobody uses any more
+        else:
+            bad("too many machines with this name", 409)
         c.execute("INSERT OR IGNORE INTO groups(owner, name, updated) VALUES(?, ?, ?)", (owner, group, now))
         c.execute("""INSERT INTO machines(hostname, os, grp, token_hash, created, owner) VALUES(?,?,?,?,?,?)
-                     ON CONFLICT(hostname, os) DO UPDATE SET token_hash=excluded.token_hash, grp=excluded.grp, created=excluded.created""",
-                  (body.hostname, body.os, group, sha(token), now, owner))
-        mid = c.execute("SELECT id FROM machines WHERE hostname=? AND os=?", (body.hostname, body.os)).fetchone()["id"]
+                     ON CONFLICT(hostname, os) DO UPDATE SET token_hash=excluded.token_hash, grp=excluded.grp, created=excluded.created, boot=''""",
+                  (name, body.os, group, sha(token), now, owner))
+        mid = c.execute("SELECT id FROM machines WHERE hostname=? AND os=?", (name, body.os)).fetchone()["id"]
     return {"id": mid, "token": token}
 
 
@@ -337,6 +355,7 @@ class Poll(BaseModel):
     version: str = ""
     events: Any = None
     results: Any = None
+    boot: str = ""        # boot id of the machine: differs between clones that share one token
     applied: Any = None   # {"strict": bool, "hosts": str} the machine really enforces now; absent from old agents
 
 
@@ -356,14 +375,17 @@ def poll(body: Poll, request: Request):
     if not isinstance(events, list):
         events = []
     with db() as c:
-        m = c.execute("SELECT id, grp, os, owner FROM machines WHERE token_hash=?", (sha(token),)).fetchone() if token else None
+        m = c.execute("SELECT id, grp, os, owner, boot, last_seen FROM machines WHERE token_hash=?", (sha(token),)).fetchone() if token else None
         if not m:
             bad("unknown token", 401)
+        boot = _text(body.boot, 64)
+        if boot and m["boot"] and boot != m["boot"] and now - (m["last_seen"] or 0) < CLONE_SECS:
+            bad("clone", 409)   # another boot is using this token right now: the agent must enroll again
         ip = request.client.host if request.client else ""
         ap = body.applied
         ap = json.dumps([bool(ap.get("strict")), " ".join(_text(ap.get("hosts"), 500).split())]) if isinstance(ap, dict) else None
-        c.execute("UPDATE machines SET last_seen=?, state=?, users=?, ip=?, version=?, applied=? WHERE id=?",
-                  (now, "on" if body.state == "on" else "off", _text(users, 200), ip, _text(body.version, 40), ap, m["id"]))
+        c.execute("UPDATE machines SET last_seen=?, state=?, users=?, ip=?, version=?, applied=?, boot=? WHERE id=?",
+                  (now, "on" if body.state == "on" else "off", _text(users, 200), ip, _text(body.version, 40), ap, boot or m["boot"], m["id"]))
         for e in events[:500]:
             if not isinstance(e, dict):
                 continue

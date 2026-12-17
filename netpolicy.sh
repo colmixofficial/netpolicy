@@ -70,7 +70,7 @@ AGENT_PY=$HIDDEN/agent.py
 AGENT_JSON=$HIDDEN/agent.json
 AGENT_OFFSETS=$HIDDEN/agent-offsets.json
 EVENTS=$HIDDEN/events.tsv                 # events of this script (epoch<TAB>kind<TAB>text)
-VERSION=2.1
+VERSION=2.2
 CHROME_DIRS="/etc/opt/chrome/policies/managed /etc/chromium/policies/managed /etc/chromium-browser/policies/managed"
 
 # Settings saved by "on", read again when the lock restarts (for example after a reboot)
@@ -1041,19 +1041,35 @@ def call(cfg, path, payload, timeout=15):
         return json.load(r)
 
 
-def enroll():
-    url, group = sys.argv[2], sys.argv[3]
+def register(url, key, group, **extra):
     host = subprocess.run(["hostname"], capture_output=True, text=True).stdout.strip()[:63] or "linux"
     host = re.sub(r"[^A-Za-z0-9.-]", "-", host)
+    r = call({"url": url}, "/api/agent/enroll", dict({"key": key, "hostname": host, "os": "linux", "group": group}, **extra))
+    old = os.umask(0o077)
+    CFG.write_text(json.dumps({"url": url, "token": r["token"], "group": group, "key": key}))   # key: a cloned VM enrolls itself again
+    os.umask(old)
+    return r["token"]
+
+
+def enroll():
+    url, group = sys.argv[2], sys.argv[3]
     try:
-        r = call({"url": url}, "/api/agent/enroll", {"key": os.environ["NETPOLICY_ENROLL_KEY"], "hostname": host, "os": "linux", "group": group})
+        prev = json.loads(CFG.read_text()).get("token", "")   # running connect again on the same machine keeps its row
+    except (OSError, ValueError):
+        prev = ""
+    try:
+        register(url, os.environ["NETPOLICY_ENROLL_KEY"], group, prev=prev)
     except urllib.error.HTTPError as e:
         sys.exit("The panel refused: %s %s" % (e.code, e.read()[:200].decode("utf-8", "replace")))
     except Exception as e:
         sys.exit("Cannot reach the panel: %s" % e)
-    old = os.umask(0o077)
-    CFG.write_text(json.dumps({"url": url, "token": r["token"], "group": group}))
-    os.umask(old)
+
+
+def boot_id():
+    try:
+        return pathlib.Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    except OSError:
+        return ""
 
 
 def load_offsets():
@@ -1367,7 +1383,7 @@ def step(cfg):
         pending = load_results()   # results the panel has not confirmed yet
         r = call(cfg, "/api/agent/poll", {"state": "on" if is_active() else "off", "users": users(),
                                           "version": VERSION, "events": events, "results": pending,
-                                          "applied": applied()})
+                                          "applied": applied(), "boot": boot_id()})
         if new != offsets:   # only after the panel got them
             OFFSETS.write_text(json.dumps(new))
         if pending:
@@ -1379,6 +1395,16 @@ def step(cfg):
             RESULTS.write_text(json.dumps(done))
             return 1
         return max(2, min(int(r.get("poll", 5)), 60))
+    except urllib.error.HTTPError as e:
+        if e.code == 409 and cfg.get("key"):   # a clone of this VM is running: get a token and a name of our own
+            try:
+                cfg["token"] = register(cfg["url"], cfg["key"], cfg["group"], clone=True)
+                print("cloned VM: enrolled again", flush=True)
+            except Exception as e2:
+                print("enroll failed: %s" % e2, flush=True)
+            return 5
+        print("poll failed: %s" % e, flush=True)
+        return 10
     except Exception as e:   # panel unreachable or answered nonsense: keep the lock as it is
         print("poll failed: %s" % e, flush=True)
         return 10
