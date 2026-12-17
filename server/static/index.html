@@ -361,12 +361,16 @@
   .k-tamper { --k:#ff5c5c !important; }
   .k-state { --k:var(--cyan) !important; }
   .k-info { --k:#a59dd0 !important; }
+  .k-app { --k:#7fc7a4 !important; }
+  :is(#feed,#mLog) li.k-app { padding-block:.3rem; font-size:.82rem; }
+  :is(#feed,#mLog) li.k-app .tx { color:var(--muted); }
   #feed li.k-tamper { background:#ff1f1f14; }
   #feed li.flash { animation:flash 1.6s ease-out; }
   @keyframes flash { 0%,20% { background:#ffd60a55; } 100% { background:transparent; } }
   .feed-empty { padding:1rem; color:var(--muted); font-size:.9rem; margin:0; }
   .feed-sub { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.3rem .8rem; padding:.4rem 1rem; border-bottom:1px solid var(--line); font-size:.8rem; color:var(--muted); }
   #feedScope { font-family:var(--mono); color:var(--ink); overflow-wrap:anywhere; }
+  .fswitches { display:inline-flex; flex-wrap:wrap; gap:.2rem .9rem; }
   .fswitch { display:inline-flex; align-items:center; gap:.45rem; font-weight:600; cursor:pointer; min-height:28px; }
   .fswitch input { appearance:none; position:relative; flex:none; width:32px; height:19px; margin:0; border-radius:999px; border:2px solid var(--line2); background:#120630; cursor:pointer; transition:background .15s, border-color .15s; }
   .fswitch input::before { content:""; position:absolute; top:2px; left:2px; width:11px; height:11px; border-radius:50%; background:var(--muted); transition:transform .15s; }
@@ -530,8 +534,10 @@
   .ex-sh { display:flex; flex-wrap:wrap; align-items:center; gap:.3rem; padding:.3rem .55rem .25rem .8rem; }
   .ex-sh h4 { margin:0 auto 0 0; font-size:.72rem; letter-spacing:.1em; text-transform:uppercase; color:var(--muted); }
   .s-rm h4 { color:#ff9a9a; }
+  .s-fin h4 { color:var(--cyan); }
   .s-bad h4 { color:#ffb3c1; }
   .mini { min-height:28px; padding:0 .5rem; border-radius:6px; border:1px solid var(--line2); background:var(--panel2); font-size:.78rem; font-weight:700; cursor:pointer; white-space:nowrap; }
+  .mini:disabled { opacity:.45; cursor:not-allowed; }
   .mini:hover { border-color:var(--yellow); color:var(--yellow); }
   .mini.rm:hover { border-color:#ff6b6b; color:#ffd0d0; }
   .ex-none { margin:0; padding:.1rem .8rem .2rem 2.3rem; color:#9d94c7; font-size:.8rem; }
@@ -567,6 +573,7 @@
   .ico.file { width:11px; height:14px; background:var(--cyan); clip-path:polygon(0 0,62% 0,100% 32%,100% 100%,0 100%); }
   .ico.user { width:13px; height:13px; background:radial-gradient(circle at 50% 30%,var(--green) 0 28%,transparent 30%),radial-gradient(ellipse at 50% 110%,var(--green) 0 55%,transparent 57%); }
   .ico.grp { width:16px; height:13px; background:radial-gradient(circle at 30% 30%,var(--green) 0 18%,transparent 20%),radial-gradient(circle at 70% 30%,#8ff0c6 0 18%,transparent 20%),radial-gradient(ellipse at 30% 115%,var(--green) 0 38%,transparent 40%),radial-gradient(ellipse at 70% 115%,#8ff0c6 0 38%,transparent 40%); }
+  .ico.fin { width:12px; height:12px; border:2px solid var(--cyan); border-top-color:transparent; border-radius:50%; box-sizing:border-box; }
   .ico.rm { width:12px; height:12px; background:linear-gradient(45deg,transparent 42%,#ff6b6b 42% 58%,transparent 58%),linear-gradient(-45deg,transparent 42%,#ff6b6b 42% 58%,transparent 58%); }
   .ico.big { transform:scale(1.6); transform-origin:left center; margin-right:.5rem; }
 
@@ -713,6 +720,7 @@
             <summary>Rules</summary>
             <ul>
               <li>Steps run top to bottom. A VM stops at its first error.</li>
+              <li>Log out users and Restart VMs always run last. Reset skips them.</li>
               <li>Applying twice is safe.</li>
               <li>Paths start with /home /srv /opt /mnt /media /tmp /exam or /data.</li>
               <li>Names: lowercase letters, digits, _ and -.</li>
@@ -878,10 +886,13 @@
       </div>
       <div class="feed-sub">
         <span><span class="sr">Feed shows: </span><span id="feedScope">All groups</span></span>
-        <label class="fswitch"><input type="checkbox" id="feedAll" role="switch"> Show all groups</label>
+        <span class="fswitches">
+          <label class="fswitch"><input type="checkbox" id="feedAll" role="switch"> Show all groups</label>
+          <label class="fswitch" title="Programs students open and close (groups with App log on)"><input type="checkbox" id="feedApps" role="switch"> Apps</label>
+        </span>
       </div>
       <div class="legend" aria-hidden="true">
-        <span class="k-attempt">attempt</span><span class="k-tamper">tamper</span><span class="k-state">state</span><span class="k-info">info</span>
+        <span class="k-attempt">attempt</span><span class="k-tamper">tamper</span><span class="k-state">state</span><span class="k-info">info</span><span class="k-app">app</span>
       </div>
       <ul id="feed" aria-label="Events, newest first"></ul>
       <p class="feed-empty" id="feedEmpty">Nothing yet. Blocked attempts and lock changes appear here.</p>
@@ -1118,7 +1129,8 @@ const VKEY = "examlock.view";
 let view = null;
 try { view = localStorage.getItem(VKEY); } catch (_) {}
 if (view !== "tiles" && view !== "list") view = null;     // decided on the first overview: List above 8 machines
-let tab = readHash(), fq = "", ff = "all", feedAll = false, shownIds = new Set(), sumKey = "", tabSeq = 0, byId = new Map();
+let feedApps = false;                 // app open/close lines stay hidden in the feed until "Apps" is on
+let tab = readHash(), fq = "", ff = "all", feedAll = false,shownIds = new Set(), sumKey = "", tabSeq = 0, byId = new Map();
 const sel = new Set(), tabEls = new Map();
 // the panel reports tamper since the lock went on; live feed events only make it show sooner
 const tamperT = new Map();            // machine id -> time of its latest tamper event
@@ -1347,8 +1359,10 @@ function buildCard(name) {
   nl.append(nb, "NOTIFY", el("small", null, "on-screen notice when the lock turns on or off"));
   const abl = el("label", "strict"), ab = el("input"); ab.type = "checkbox";
   abl.append(ab, "APP CENTER", el("small", null, "keep Ubuntu Software (snap store, apt) reachable"));
-  for (const l of [sl, nl, abl]) { const d = l.querySelector("small"); d.className = "sr"; l.title = d.textContent; }   // description: tooltip + screen readers
-  tg.append(sl, nl, abl);
+  const gll = el("label", "strict"), glb = el("input"); glb.type = "checkbox";
+  gll.append(glb, "APP LOG", el("small", null, "log which programs students open and close"));
+  for (const l of [sl, nl, abl, gll]) { const d = l.querySelector("small"); d.className = "sr"; l.title = d.textContent; }   // description: tooltip + screen readers
+  tg.append(sl, nl, abl, gll);
   const al = el("label", "field allow"), ai = el("input", "input");
   ai.type = "text"; ai.placeholder = "e.g. moodle.lu edulabo.lu"; ai.autocomplete = "off"; ai.spellcheck = false;
   ai.setAttribute("enterkeyhint", "done");
@@ -1364,7 +1378,7 @@ function buildCard(name) {
   empty.append(el("span", null, "No machines in this group."), del);
   root.append(head, opts, lh, list, empty);
 
-  const c = { root, name, count, lock, knob, lb, ls, cb, nb, ab, ai, al, hint, sy, lh, list, empty, sig: "", g: null, savedAt: 0, syncKey: "" };
+  const c = { root, name, count, lock, knob, lb, ls, cb, nb, ab, glb, ai, al, hint, sy, lh, list, empty, sig: "", g: null, savedAt: 0, syncKey: "" };
   // a setting the machines enforce changed: show "waiting" until an overview that started after the save says otherwise
   const send = body => act(async () => { await api("POST", gpath(name), body); c.savedAt = Date.now(); if (c.g) renderSync(c, c.g); });
 
@@ -1377,6 +1391,7 @@ function buildCard(name) {
   cb.addEventListener("change", () => send({ strict: cb.checked }));
   ab.addEventListener("change", () => send({ appstore: ab.checked }));
   nb.addEventListener("change", () => act(() => api("POST", gpath(name), { notify: nb.checked })));
+  glb.addEventListener("change", () => act(() => api("POST", gpath(name), { applog: glb.checked })));   // not part of "sync": like notify
   let savedT = 0;
   const save = async () => {
     const v = ai.value.trim().replace(/\s+/g, " ");
@@ -1429,6 +1444,7 @@ function updateCard(c, g) {
   c.cb.checked = g.strict;
   c.nb.checked = !!g.notify;
   c.ab.checked = !!g.appstore;
+  c.glb.checked = !!g.applog;
   const allow = g.allow_hosts || "";
   if (document.activeElement !== c.ai && c.ai.value === (c.ai.dataset.saved ?? c.ai.value)) c.ai.value = allow;
   c.ai.dataset.saved = allow;
@@ -1510,7 +1526,7 @@ $("#newGroup").addEventListener("submit", e => {
 });
 
 /* ---------- feed ---------- */
-const TAG = { attempt: "ATTEMPT", tamper: "TAMPER", state: "STATE", info: "INFO" };
+const TAG = { attempt: "ATTEMPT", tamper: "TAMPER", state: "STATE", info: "INFO", app: "APP" };
 const hhmm = t => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 function addEvents(evs) {
   if (!evs.length) return syncFeedMeta();
@@ -1527,6 +1543,8 @@ function addEvents(evs) {
     if (!first && kind === "attempt") { li.classList.add("flash"); newAttempts++; }
     feed.prepend(li);
   }
+  const apps = feed.querySelectorAll("li.k-app");      // newest first: app lines must not push attempts out
+  for (let i = 150; i < apps.length; i++) apps[i].remove();
   while (feed.children.length > 300) feed.lastChild.remove();
   if (newAttempts) { alarmUntil = performance.now() + ALARM_MS; siren(); if (still) drawBots(0); }
   syncFeedMeta();
@@ -1537,16 +1555,21 @@ function feedShows(li, cur, fil) {   // follows the machine's current group, so 
 }
 function syncFeedMeta() {             // the feed follows the tab and filters unless "Show all groups" is on
   const feed = $("#feed"), cur = curTab(), fil = filtering(), all = feed.children.length;
-  let n = 0;
-  for (const li of feed.children) { const v = feedAll || feedShows(li, cur, fil); if (li.hidden === v) li.hidden = !v; if (v) n++; }
+  let n = 0, inScope = 0;
+  for (const li of feed.children) {
+    const g = feedAll || feedShows(li, cur, fil), v = g && (feedApps || !li.classList.contains("k-app"));
+    if (li.hidden === v) li.hidden = !v; if (v) n++; if (g) inScope++;
+  }
   const scope = feedAll || (!cur && !fil) ? "All groups" : (cur ? "Group " + cur : "All groups") + (fil ? ", filtered" : "");
   setText($("#feedScope"), scope);
   $("#feedEmpty").hidden = n > 0;
-  setText($("#feedEmpty"), all ? "No events for " + (fil ? "the machines shown" : "this group") + " yet. Switch on “Show all groups” to see the other " + all + "."
-                               : "Nothing yet. Blocked attempts and lock changes appear here.");
+  setText($("#feedEmpty"), inScope ? "Only app events so far. Switch on “Apps” to see " + (inScope === 1 ? "it." : "them.")
+    : all ? "No events for " + (fil ? "the machines shown" : "this group") + " yet. Switch on “Show all groups” to see the other " + all + "."
+    : "Nothing yet. Blocked attempts and lock changes appear here.");
   setText($("#feedCount"), !all ? "" : n === all ? all + (all === 1 ? " event" : " events") : n + " of " + all + " events");
 }
 $("#feedAll").addEventListener("change", e => { feedAll = e.target.checked; syncFeedMeta(); });
+$("#feedApps").addEventListener("change", e => { feedApps = e.target.checked; syncFeedMeta(); });
 
 /* ---------- sound ---------- */
 const ALARM_MS = 12000;      // robot alarm and siren last this long; new attempts extend it
@@ -1816,6 +1839,7 @@ function stepErr(st) {
     for (const g of gs) if ((e = nameErr(g))) return e;
     if (gs.some(g => PRIVILEGED.includes(g))) return "privileged group (sudo, adm, ...) is not allowed";
   } else if (t === "user_del") return nameErr(st.name);
+  else if (t === "logout" || t === "reboot") return null;   // no fields: the agent runs them after all other steps
   else return "unknown step type";
   return null;
 }
@@ -1851,7 +1875,10 @@ const TYPES = {
   delete: { label: "Delete file or folder", add: "Delete path", fields: ["path"], del: true },
   group_del: { label: "Delete group", add: "Delete group", fields: ["name"], del: true },
   user_del: { label: "Delete user", add: "Delete user", fields: ["name", "remove_home"], del: true, def: { remove_home: true } },
+  logout: { label: "Log out users", add: "+ Log out", fields: [] },
+  reboot: { label: "Restart VMs", add: "+ Restart", fields: [] },
 };
+const FINISH = ["logout", "reboot"];
 const TEMPLATES = [
   { name: "Empty exam folder", desc: "/exam/work: every student can write, nobody can delete the files of others.", steps: [
     { type: "dir", path: "/exam/work", mode: "1777" },
@@ -1870,6 +1897,10 @@ const TEMPLATES = [
     { type: "group_del", name: "students" },
     { type: "delete", path: "/exam/files" },
     { type: "delete", path: "/exam/work" },
+  ] },
+  { name: "Exam folder, then restart", desc: "Creates /exam/work, then restarts every VM so students start fresh. Swap Restart VMs for Log out users to keep the VMs running.", steps: [
+    { type: "dir", path: "/exam/work", mode: "1777" },
+    { type: "reboot" },
   ] },
 ];
 const splitList = v => v.split(",").map(x => x.trim()).filter(Boolean);
@@ -1900,12 +1931,12 @@ function clean(s) {
 
 // Explorer = a view of the flat steps array, never a second copy: every step stays where it is, so
 // export(import(x)) keeps order, repeats and removals. Only steps the editor adds follow the standard order.
-const RANK = { delete: 0, user_del: 0, group_del: 0, group: 1, user: 2, dir: 3, file: 4 };   // removals run first
+const RANK = { delete: 0, user_del: 0, group_del: 0, group: 1, user: 2, dir: 3, file: 4, logout: 5, reboot: 6 };   // removals first; the agent runs logout/reboot last anyway
 const REMOVES = ["delete", "user_del", "group_del"];
 const treeable = p => typeof p === "string" && isNorm(p) && ROOTS.some(r => p.startsWith(r + "/"));
 function buildTree(steps) {
   const root = { name: "", path: "", kids: new Map(), steps: [] };
-  const out = { root, users: [], groups: [], removes: [], other: [] };
+  const out = { root, users: [], groups: [], removes: [], finish: [], other: [] };
   const node = path => {
     let n = root;
     for (const seg of path.split("/").slice(1)) {
@@ -1921,7 +1952,8 @@ function buildTree(steps) {
     else if (t === "user") out.users.push(i);
     else if (t === "group") out.groups.push(i);
     else if (REMOVES.includes(t)) out.removes.push(i);
-    else out.other.push(i);                         // bad path or unknown type: listed under "Needs fixing"
+    else if (FINISH.includes(t)) out.finish.push(i);
+    else out.other.push(i);                        // bad path or unknown type: listed under "Needs fixing"
   });
   return out;
 }
@@ -1973,6 +2005,8 @@ function summary(s) {
     case "group_del": return "Delete group " + q(s.name);
     case "user": return "Create user " + q(s.name) + (s.password ? " with a password" : " without a password") + (s.groups.length ? ", in groups " + s.groups.join(", ") : "");
     case "user_del": return "Delete user " + q(s.name) + (s.remove_home ? " and their home folder" : ", keep the home folder");
+    case "logout": return "Log out all users after the other steps";
+    case "reboot": return "Restart the VMs after the other steps";
     default: return "Unknown step type " + s.type;
   }
 }
@@ -2076,7 +2110,7 @@ const exNav = $("#exNav"), exPane = $("#exPane");
 const idxOf = s => SU.steps.indexOf(s);
 const baseName = p => p.slice(p.lastIndexOf("/") + 1);
 const dirOf = p => p.slice(0, p.lastIndexOf("/"));
-const KIND = { dir: "Folder", file: "File", group: "Group", user: "User", delete: "Delete on the VMs", user_del: "Delete user", group_del: "Delete group" };
+const KIND = { dir: "Folder", file: "File", group: "Group", user: "User", delete: "Delete on the VMs", user_del: "Delete user", group_del: "Delete group", logout: "Log out users", reboot: "Restart VMs" };
 const say = t => { $("#suLive").textContent = t; };
 const ico = cls => { const i = el("span", "ico " + cls); i.setAttribute("aria-hidden", "true"); return i; };
 const own = s => { const o = s.owner.trim() || "root"; return o + ":" + (s.group.trim() || o) + " " + (s.mode.trim() || (s.type === "dir" ? "755" : "644")); };
@@ -2171,7 +2205,13 @@ function renderTree() {
     exSection("Remove · runs first", "s-rm", [["delete", "+ Path", "Add: delete a file or folder on the VMs"], ["user_del", "+ User", "Add: delete a user on the VMs"],
       ["group_del", "+ Group", "Add: delete a group on the VMs"]], stepList(T.removes, s => s.type === "delete" ? q(s.path) : q(s.name), () => "rm",
       s => ({ delete: "path", user_del: s.remove_home ? "user + home" : "user", group_del: "group" })[s.type]), "Nothing is deleted on the VMs."),
+    exSection("Finish · runs last", "s-fin", [["logout", "+ Log out", "Add: log out all users after the other steps"], ["reboot", "+ Restart", "Add: restart the VMs after the other steps"]],
+      stepList(T.finish, s => KIND[s.type], () => "fin", s => s.type === "reboot" ? "ends every session" : "ssh stays"), "The VMs keep running, users stay logged in."),
   ];
+  for (const t of FINISH) {           // one of each is enough: the agent runs it once at the end
+    const b = secs[4].querySelector('[data-add="' + t + '"]');
+    if (T.finish.some(i => SU.steps[i].type === t)) { b.disabled = true; b.title = KIND[t] + " is already in this setup"; }
+  }
   if (T.other.length) secs.push(exSection("Needs fixing", "s-bad", [], stepList(T.other,
     s => (s && (s.path || s.name)) || "(empty)", () => "rm", s => KIND[s && s.type] || "unknown type")));
   exNav.replaceChildren(...secs);
@@ -2224,7 +2264,7 @@ function renderPane(focusSel) {
     const e = el("div", "pn-empty");
     e.append(el("b", null, SU.steps.length ? "Pick a folder, file, user or group on the left." : "Empty setup."),
       el("p", null, "+ Folder and + File add inside the selected folder. Drag a folder or file onto another folder to move it. " +
-        "Removals in the last section run before everything else."),
+        "Removals run before everything else; Log out and Restart run after it."),
       el("p", null, "Or start from a template, or paste JSON in the JSON tab."));
     exPane.replaceChildren(e); return;
   }
@@ -2243,7 +2283,7 @@ function renderPane(focusSel) {
   } else {
     const s = sel.step, i = idxOf(s), T = TYPES[s.type], fs = fsStep(s) && treeable(s.path);
     const title = fs ? s.path + (s.type === "dir" ? "/" : "") : s.type === "delete" ? s.path || "Delete a path" : s.name || KIND[s.type] || "Step";
-    parts.push(paneHead(fs ? (s.type === "dir" ? "dir" : "file") : s.type === "user" ? "user" : s.type === "group" ? "grp" : "rm", title,
+    parts.push(paneHead(fs ? (s.type === "dir" ? "dir" : "file") : s.type === "user" ? "user" : s.type === "group" ? "grp" : FINISH.includes(s.type) ? "fin" : "rm", title,
       "Step " + (i + 1) + " of " + SU.steps.length + " · " + (KIND[s.type] || "unknown type " + s.type)));
     const sum = el("p", "step-sum", summary(s)), err = el("p", "step-err"); err.setAttribute("role", "status");
     const showErr = () => { const e = SU.err && SU.err.step === s ? SU.err.msg : stepErr(clean(s)); err.textContent = e ? "Not valid yet: " + e : ""; err.hidden = !e; };
@@ -2281,6 +2321,10 @@ function renderPane(focusSel) {
       const m = SU.steps.filter(u => u && u.type === "user" && Array.isArray(u.groups) && u.groups.includes(s.name)).map(u => u.name);
       parts.push(el("p", "pn-note", m.length ? "Members: " + m.join(", ") : "No user in this setup is in this group yet. Add it on a user."));
     }
+    if (s.type === "logout") parts.push(el("p", "pn-note", "Runs after every other step, wherever it sits in the list. Ends the desktop sessions of the normal users; " +
+      "students lose unsaved work and log in again. SSH sessions stay. Reset does nothing for this step."));
+    if (s.type === "reboot") parts.push(el("p", "pn-note", "Runs after every other step, wherever it sits in the list. Restarts every VM in the group: " +
+      "this ends every session, students lose unsaved work, and the VMs are offline for a minute. Reset does nothing for this step."));
     if (!T) parts.push(el("p", "pn-note", "Unknown step type. Fix it in the JSON tab or remove it."));
     parts.push(err); showErr();
     if (s.type === "dir" && fs) tools.append(toolBtn("+ Folder inside", () => addItem("dir", s.path)), toolBtn("+ File inside", () => addItem("file", s.path)));
@@ -2310,7 +2354,7 @@ function addItem(type, at, exact) {   // exact: path for "make it a folder step"
   } else s = mkStep(type);
   SU.steps.splice(insertIndex(SU.steps, type), 0, s);
   SU.sel = { step: s }; SU.flash = s; markDirty(); renderTree();
-  renderPane(fsStep(s) && !exact ? '[data-f="name"]' : "input, textarea");
+  renderPane(fsStep(s) && !exact ? '[data-f="name"]' : TYPES[type].fields.length ? "input, textarea" : "h4");   // no fields: its + button is now disabled, keep focus
   const f = exPane.querySelector('[data-f="name"]'); if (f && fsStep(s) && !exact) f.select();
   if (matchMedia("(max-width:820px)").matches) exPane.scrollIntoView({ block: "nearest", behavior: still ? "auto" : "smooth" });
   say(KIND[type] + " added as step " + (idxOf(s) + 1) + ".");
@@ -2390,7 +2434,7 @@ document.querySelectorAll("[data-view]").forEach(b => b.addEventListener("click"
 $("#suSort").addEventListener("click", () => {
   const s = sortSteps(SU.steps);
   if (s.every((x, i) => x === SU.steps[i])) return say("Already in standard order.");
-  SU.steps = s; markDirty(); renderSteps(); say("Steps sorted: removals, groups, users, folders, files.");
+  SU.steps = s; markDirty(); renderSteps(); say("Steps sorted: removals, groups, users, folders, files, log out, restart.");
 });
 
 /* JSON: export, import, format for Claude */
@@ -2405,6 +2449,8 @@ The steps run from top to bottom, as root, on every student Linux VM. 1 to 100 s
 {"type": "delete", "path": "/exam/old"}
 {"type": "user_del", "name": "student01", "remove_home": true}
 {"type": "group_del", "name": "students"}
+{"type": "logout"}
+{"type": "reboot"}
 
 Rules:
 - Paths are absolute and below /home, /srv, /opt, /mnt, /media, /tmp, /exam or /data (never the root itself, e.g. not "/exam"). Only letters, digits, space and _ . @ + - /. No "//", "." or ".." parts, no "/" at the end.
@@ -2415,7 +2461,8 @@ Rules:
 - password may be empty (no password), at most 128 characters, no line breaks. groups: at most 20.
 - File content is plain text, at most 65536 characters.
 - To remove a home folder, use user_del with "remove_home": true, not delete.
-- Order: removals first, then groups, users, folders, files.
+- logout and reboot have no fields and always run last, after all other steps, wherever they are in the list. logout ends the desktop sessions of normal users (SSH sessions stay). reboot restarts the VM, which ends every session, also the one running the setup. Use each at most once, and only if I ask for it. Reset ignores both.
+- Order: removals first, then groups, users, folders, files, then logout or reboot.
 
 Example:
 ${JSON.stringify({ name: TEMPLATES[1].name, steps: TEMPLATES[1].steps }, null, 1)}
@@ -2582,6 +2629,10 @@ async function runSetup(mode, btn) {
   const name = $("#suName").value.trim() || SU.name;
   if (mode === "reset" && !confirm('Reset "' + name + '" on group ' + g + '?\n\nThis DELETES the folders, files, users and groups this setup created on every Linux VM in ' + g +
       ', including everything inside them (files in those folders and the users\' home folders). This cannot be undone.')) return;
+  const fin = FINISH.filter(t => SU.steps.some(s => s && s.type === t));
+  if (mode === "apply" && fin.length && !confirm('Apply "' + name + '" on group ' + g + '?\n\n' +
+      (fin.includes("reboot") ? "This restarts every VM in the group " + g + " after the other steps. Every session ends, students lose unsaved work, and the VMs are offline for a minute."
+        : "This logs every user out of the desktop on every VM in the group " + g + " after the other steps. Students lose unsaved work (SSH sessions stay)."))) return;
   btn.disabled = true;
   try {
     if ((SU.dirty || SU.id == null) && !(await saveSetup())) return say("bad", "Not started: the setup could not be saved (see the error above).");

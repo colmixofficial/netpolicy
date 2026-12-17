@@ -24,7 +24,7 @@ for (const arr of cases.arrays) {
   const loaded = JSON.parse(JSON.stringify(arr)).map(x => TYPES[x.type] ? mkStep(x.type, x) : x);
   const T = buildTree(loaded), seen = [];
   (function walk(n) { seen.push(...n.steps); for (const k of n.kids.values()) walk(k); })(T.root);
-  seen.push(...T.users, ...T.groups, ...T.removes, ...T.other);
+  seen.push(...T.users, ...T.groups, ...T.removes, ...T.finish, ...T.other);
   const exported = loaded.map(clean);
   // rename every top folder there and back: must give the same steps
   const before = JSON.stringify(exported);
@@ -33,7 +33,7 @@ for (const arr of cases.arrays) {
   }
   // a step the editor adds keeps a sorted setup sorted
   const sorted = sortSteps(exported);
-  const insertOk = ["delete", "user_del", "group", "user", "dir", "file"].every(t => {
+  const insertOk = ["delete", "user_del", "group", "user", "dir", "file", "logout", "reboot"].every(t => {
     const a = sorted.slice(); a.splice(insertIndex(a, t), 0, { type: t });
     return a.every((s, j) => !j || RANK[a[j - 1].type] <= RANK[s.type]);
   });
@@ -48,7 +48,7 @@ PATHS = ["/exam/files", "/exam", "/exam/", "/exam//a", "/exam/./a", "/exam/../et
 
 
 def rand_step(r):
-    t = r.choice(["dir", "file", "delete", "group", "group_del", "user", "user_del", "nope"])
+    t = r.choice(["dir", "file", "delete", "group", "group_del", "user", "user_del", "logout", "reboot", "nope"])
     s = {"type": t}
     if t in ("dir", "file", "delete"):
         s["path"] = r.choice(PATHS + [None, 5])
@@ -67,6 +67,8 @@ def rand_step(r):
             s["groups"] = r.choice([[], ["students"], ["sudo"], ["Bad"], "students", ["a"] * 21, None])
     if t == "user_del" and r.random() < .5:
         s["remove_home"] = r.choice([True, False, 0])
+    if t in ("logout", "reboot") and r.random() < .3:
+        s[r.choice(["path", "name", "x"])] = r.choice(["/exam/a", "students", 1])   # extra fields are dropped
     return s
 
 
