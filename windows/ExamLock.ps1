@@ -155,6 +155,21 @@ if ($Panel) {
     } catch { }
 }
 
+# App log (group switch): programs with a window, opened/closed since the last poll. The first snapshot is only the baseline.
+$AppLog = $false
+$Apps = $null
+$SkipApps = 'explorer', 'ApplicationFrameHost', 'TextInputHost', 'ShellExperienceHost', 'SearchHost', 'StartMenuExperienceHost', 'LockApp'
+function Get-Apps { @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $SkipApps -notcontains $_.ProcessName } | ForEach-Object { $_.ProcessName } | Sort-Object -Unique) }
+function Update-AppLog {
+    if (-not $AppLog) { $script:Apps = $null; return }
+    $now = Get-Apps
+    if ($null -ne $Apps) {
+        foreach ($n in $now) { if ($Apps -notcontains $n) { Add-Event 'app' "opened $n ($env:USERNAME)" } }
+        foreach ($n in $Apps) { if ($now -notcontains $n) { Add-Event 'app' "closed $n ($env:USERNAME)" } }
+    }
+    $script:Apps = $now
+}
+
 # Ask the panel what to do. Panel unreachable: keep the current state (fail-safe).
 function Sync-Panel {
     if (-not $Token) { Connect-Panel }
@@ -167,6 +182,8 @@ function Sync-Panel {
         $script:Pending = @($Pending | Select-Object -Skip $sent)
         $was = $LockOn
         $script:LockOn = [bool]$r.lock
+        $script:AppLog = [bool]$r.applog
+        Update-AppLog
         if ($r.notify -and $was -ne $LockOn) {   # fixed text; msg.exe exists on Pro/Education, on Home nothing is shown
             $note = 'Exam mode is OFF: internet is open again.'; if ($LockOn) { $note = 'Exam mode is ON: browsers are closed.' }
             try { Start-Process -FilePath 'msg.exe' -ArgumentList @('*', '/TIME:15', $note) -WindowStyle Hidden -ErrorAction SilentlyContinue } catch { }

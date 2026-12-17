@@ -110,12 +110,12 @@ def test_events_stored_and_counted(c):
 def test_toggle_settings_reach_agent(c):
     login(c)
     t = enroll(c)["token"]
-    assert poll(c, t).json() == {"lock": False, "strict": False, "allow_hosts": "", "notify": False, "poll": 5, "jobs": []}
+    assert poll(c, t).json() == {"lock": False, "strict": False, "allow_hosts": "", "notify": False, "applog": False, "poll": 5, "jobs": []}
     c.post("/api/groups/313", json={"lock": True, "strict": True, "allow_hosts": "academy.lam.lu"}, headers=J)
     c.post("/api/groups/313", json={"notify": True}, headers=J)
     assert poll(c, t).json()["notify"] is True
     c.post("/api/groups/313", json={"notify": False}, headers=J)
-    assert poll(c, t).json() == {"lock": True, "strict": True, "allow_hosts": "academy.lam.lu", "notify": False, "poll": 5, "jobs": []}
+    assert poll(c, t).json() == {"lock": True, "strict": True, "allow_hosts": "academy.lam.lu", "notify": False, "applog": False, "poll": 5, "jobs": []}
     c.post("/api/groups/all", json={"lock": False}, headers=J)
     assert poll(c, t).json()["lock"] is False
 
@@ -235,3 +235,18 @@ def test_setup_job_flow(c):
     assert {r["status"] for r in c.get("/api/jobs").json()[0]["results"]} == {"ok", "failed"}   # a result is final
     assert c.delete(f"/api/setups/{sid}", headers=J).status_code == 200
     assert c.get("/api/jobs").json()[0]["setup_name"] == "Exam"     # the job keeps its own copy of the steps
+
+
+def test_app_log_switch_and_events(c):
+    login(c)
+    t = enroll(c)["token"]
+    assert poll(c, t).json()["applog"] is False
+    assert c.post("/api/groups/313", json={"applog": True}, headers=J).status_code == 200
+    assert poll(c, t, events=[{"t": time.time(), "kind": "app", "text": "opened firefox (s1)"}]).json()["applog"] is True
+    assert any(e["kind"] == "app" for e in c.get("/api/overview").json()["events"])
+    assert c.get("/api/overview").json()["groups"][0]["applog"] is True
+
+
+def test_logout_reboot_steps_have_no_fields(c):
+    from app import validate_steps
+    assert validate_steps([{"type": "logout", "path": "/etc", "x": 1}, {"type": "reboot"}]) == [{"type": "logout"}, {"type": "reboot"}]
