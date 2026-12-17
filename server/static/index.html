@@ -241,6 +241,8 @@
   .m .nm { display:grid; min-width:0; line-height:1.2; }
   .m .nm b, .m .nm small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .m .nm small { font-weight:400; font-size:.72rem; color:var(--muted); }
+  .m .nm .nl { display:flex; align-items:center; gap:.35rem; min-width:0; }
+  .clone { flex:none; padding:0 .35rem; border:1px solid var(--line2); border-radius:4px; font-family:var(--mono); font-size:.62rem; font-weight:700; letter-spacing:.06em; text-transform:uppercase; line-height:1.45; color:var(--muted); cursor:help; }
   .pick { position:relative; z-index:1; display:grid; place-items:center; width:28px; height:28px; margin:-5px; cursor:pointer; }
   .m.picked { box-shadow:0 0 0 3px var(--yellow) !important; }
   .m .user { font-size:.82rem; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
@@ -829,6 +831,7 @@
             <button class="fchip" type="button" data-f="locked" aria-pressed="false">Locked</button>
             <button class="fchip" type="button" data-f="open" aria-pressed="false">Open</button>
             <button class="fchip" type="button" data-f="attention" aria-pressed="false" title="Has blocked attempts or a tamper alert">Attention</button>
+            <button class="fchip" type="button" data-f="clone" aria-pressed="false" title="VMs detected as clones of another machine" hidden>Clones</button>
           </div>
           <p class="fcount" id="fCount" aria-live="polite"></p>
           <div class="vtoggle" role="group" aria-label="View">
@@ -1102,7 +1105,7 @@ function mRank(m) { return m.tamper ? 0 : m.attempts ? 1 : !m.online ? 2 : 3; }
 function sortMachines(ms) { return ms.slice().sort((a, b) => mRank(a) - mRank(b)); }   // stable: server order (hostname) within a rank
 function matchFilter(m, q, f) {
   const k = mKind(m);
-  if (f === "offline" ? k !== "off" : f === "locked" ? k !== "locked" : f === "open" ? k !== "open" : f === "attention" ? !needsAttn(m) : false) return false;
+  if (f === "offline" ? k !== "off" : f === "locked" ? k !== "locked" : f === "open" ? k !== "open" : f === "attention" ? !needsAttn(m) : f === "clone" ? !m.clone : false) return false;
   q = (q || "").trim().toLowerCase();
   return !q || [m.label, m.hostname, m.users].some(s => (s || "").toLowerCase().includes(q));
 }
@@ -1195,8 +1198,11 @@ $("#toNewGroup").addEventListener("click", () => {
   const i = $("#newGroupName"); i.scrollIntoView({ block: "center", behavior: still ? "auto" : "smooth" }); i.focus({ preventScroll: true });
 });
 
-const FLABEL = { offline: "Offline", locked: "Locked", open: "Open", attention: "Attention" };
+const FLABEL = { offline: "Offline", locked: "Locked", open: "Open", attention: "Attention", clone: "Clones" };
 function applyFilter() {
+  const anyClone = [...byId.values()].some(m => m.clone), cc = $('.fchip[data-f="clone"]');
+  if (cc.hidden === anyClone) cc.hidden = !anyClone;
+  if (!anyClone && ff === "clone") setFilter("all");      // last clone gone: do not leave an invisible chip active
   const cur = curTab(), fil = filtering();
   let shown = 0, total = 0; shownIds = new Set();
   for (const [name, c] of cards) {
@@ -1455,7 +1461,7 @@ function updateCard(c, g) {
 
   const now = (data && data.now) || Date.now() / 1000;
   const ms = sortMachines(g.machines);
-  const sig = JSON.stringify([view, g.lock, ms.map(m => [m.id, m.label, m.hostname, m.os, m.online, m.state, m.users, m.attempts, m.sync, m.tamper])]);
+  const sig = JSON.stringify([view, g.lock, ms.map(m => [m.id, m.label, m.hostname, m.os, m.online, m.state, m.users, m.attempts, m.sync, m.tamper, m.clone])]);
   if (sig !== c.sig) {
     const prevAtt = new Map([...c.list.children].map(li => [li.dataset.id, +li.dataset.att]));
     const a = document.activeElement, fli = c.list.contains(a) ? a.closest("li") : null;
@@ -1468,6 +1474,8 @@ function updateCard(c, g) {
   }
 }
 
+const CLONE_TIP = "Cloned VM: the panel gave it its own name and ID automatically";
+function cloneBadge() { const s = el("span", "clone", "Clone"); s.title = CLONE_TIP; return s; }
 const SYNC_SHORT = { ok: "✓ applied", pending: "waiting…", unknown: "old agent", offline: "when back", "n/a": "lock only" };
 function machineItem(m, g, prevAtt, now) {
   const kind = mKind(m), name = dispName(m), user = (m.users || "").trim(), osName = m.os === "windows" ? "Windows" : "Linux";
@@ -1480,14 +1488,16 @@ function machineItem(m, g, prevAtt, now) {
   pick.append(cb);
 
   const b = el("button", "m-open"); b.type = "button";
-  const nm = el("span", "nm"); nm.append(el("b", null, name));
+  const nm = el("span", "nm"), nl = el("span", "nl"); nl.append(el("b", null, name));
+  if (m.clone) nl.append(cloneBadge());
+  nm.append(nl);
   if (name !== m.hostname) nm.append(el("small", null, m.hostname));
   b.append(osIcon(m.os), nm);
   b.title = m.hostname + (user ? " · " + user : "") + " · " + osName;
   const status = kind === "off" ? "offline" : kind === "locked" ? "locked" : "open";
   b.setAttribute("aria-label", name + (name !== m.hostname ? " (" + m.hostname + ")" : "") + ", " + osName + ", " + status +
     (user ? ", user " + user : "") + (m.attempts ? ", " + m.attempts + (m.attempts === 1 ? " attempt" : " attempts") : "") +
-    (m.tamper ? ", tamper alert" : "") + (m.sync === "pending" ? ", settings not applied yet" : "") + ". Open for its log, name, group.");
+    (m.tamper ? ", tamper alert" : "") + (m.clone ? ", cloned VM" : "") + (m.sync === "pending" ? ", settings not applied yet" : "") + ". Open for its log, name, group.");
   b.addEventListener("click", () => openDialog(byId.get(m.id) || m, b));
 
   const st = el("span", "st", status.toUpperCase());
@@ -1682,6 +1692,7 @@ $("#mLogRefresh").addEventListener("click", loadLog);
 function fillDialog() {
   const m = current;
   const t = $("#mTitle"), name = dispName(m); t.replaceChildren(osIcon(m.os), el("span", null, name));
+  if (m.clone) t.append(cloneBadge());
   if (name !== m.hostname) t.append(el("small", "m-host", m.hostname));
   const rows = [
     ["Hostname", m.hostname], ["Group", m.grp], ["Status", !m.online ? "offline" : m.state === "on" ? "locked" : "open"],

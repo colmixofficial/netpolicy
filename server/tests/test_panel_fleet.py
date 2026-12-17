@@ -42,6 +42,13 @@ def test_filters_and_search(tmp_path):
     }
 
 
+def test_clone_filter_combines_with_search(tmp_path):
+    ms = json.dumps([M(1, clone=True, label="pc-2"), M(2), M(3, clone=True, state="on")])
+    got = run("[" + ",".join(f'{ms}.filter(m => matchFilter(m, {json.dumps(q)}, "{f}")).map(m => m.id)'
+                             for f, q in [("clone", ""), ("clone", "pc-2"), ("all", "")]) + "]", tmp_path)
+    assert got == [[1, 3], [1], [1, 2, 3]]
+
+
 def test_sort_puts_trouble_first_and_keeps_order(tmp_path):
     assert run(f"sortMachines({json.dumps(MS)}).map(m => m.id)", tmp_path) == [4, 3, 2, 1, 5]
 
