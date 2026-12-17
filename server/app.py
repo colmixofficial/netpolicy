@@ -1,5 +1,5 @@
 """Exam lock control panel: machines poll this server, the teacher uses the dashboard."""
-import csv, hashlib, hmac, io, json, os, posixpath, re, secrets, sqlite3, threading, time
+import csv, hashlib, hmac, io, json, os, posixpath, re, secrets, sqlite3, threading, time, zipfile
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Optional
@@ -488,6 +488,42 @@ def enroll_key(uid: int = Depends(teacher)):
         return {"enroll_key": ENROLL_KEY}
     with db() as c:
         return {"enroll_key": c.execute("SELECT enroll_key FROM teachers WHERE id=?", (uid,)).fetchone()["enroll_key"]}
+
+
+# ---- Windows download (cmd with server, key and group filled in) ----------------------
+WINDOWS_DIR = Path(os.environ.get("WINDOWS_DIR", "/app/windows"))   # mounted from the repo checkout
+
+
+def windows_cmd(request: Request, uid: int, group: str) -> bytes:
+    group = check_group(group)
+    key = enroll_key(uid)["enroll_key"]
+    text = (WINDOWS_DIR / "Start-ExamLock.cmd").read_bytes().decode()
+    server = str(request.base_url).rstrip("/")
+    for name, val in (("SERVER", server), ("KEY", key), ("GROUP", group)):
+        text, n = re.subn(rf"(?m)^set {name}=[^\r\n]*", lambda _m, name=name, val=val: f"set {name}={val}", text, count=1)
+        if n != 1:
+            bad("Start-ExamLock.cmd on the panel has no 'set %s=' line" % name, 500)
+    return text.encode()
+
+
+@app.get("/api/Start-ExamLock.cmd")
+def windows_cmd_download(request: Request, group: str = "Default", uid: int = Depends(teacher)):
+    """Only the cmd file: it needs ExamLock.ps1 and the page folder next to it (see windows.zip)."""
+    return Response(windows_cmd(request, uid, group), media_type="text/plain",
+                    headers={"Content-Disposition": 'attachment; filename="Start-ExamLock.cmd"', "Cache-Control": "no-store"})
+
+
+@app.get("/api/ExamLock-windows.zip")
+def windows_zip(request: Request, group: str = "Default", uid: int = Depends(teacher)):
+    """Everything a Windows PC needs, with server, key and group already in Start-ExamLock.cmd."""
+    cmd = windows_cmd(request, uid, group)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("ExamLock/Start-ExamLock.cmd", cmd)
+        for rel in ("ExamLock.ps1", "Stop-ExamLock.cmd", "page/index.html"):
+            z.writestr("ExamLock/" + rel, (WINDOWS_DIR / rel).read_bytes())
+    return Response(buf.getvalue(), media_type="application/zip",
+                    headers={"Content-Disposition": 'attachment; filename="ExamLock-windows.zip"', "Cache-Control": "no-store"})
 
 
 # ---- accounts (admin only) --------------------------------------------------------

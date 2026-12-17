@@ -317,3 +317,18 @@ def test_manual_steps_run_on_one_machine_only(c):
     assert poll(c, a["token"]).json()["jobs"][0]["steps"][0]["path"] == "/exam/x"
     assert poll(c, b["token"]).json()["jobs"] == []
     assert c.post(f"/api/machines/{ids['pc1']}/steps", json={"steps": [{"type": "dir", "path": "/etc/x"}]}, headers=J).status_code == 400
+
+
+def test_windows_download_has_server_key_group_and_all_files(c, monkeypatch):
+    import io, zipfile
+    monkeypatch.setattr(panel, "WINDOWS_DIR", __import__("pathlib").Path(__file__).resolve().parents[2] / "windows")
+    assert c.get("/api/ExamLock-windows.zip").status_code == 401
+    login(c)
+    r = c.get("/api/Start-ExamLock.cmd?group=Saal 1")
+    assert r.status_code == 200 and "attachment" in r.headers["content-disposition"]
+    assert "set KEY=enroll-key-123456\r\n" in r.text and "set GROUP=Saal 1\r\n" in r.text and "set SERVER=http" in r.text
+    assert r.text.count("set KEY=") == 1 and "set SERVER=\r\n" not in r.text
+    z = zipfile.ZipFile(io.BytesIO(c.get("/api/ExamLock-windows.zip?group=313").content))
+    assert sorted(z.namelist()) == ["ExamLock/ExamLock.ps1", "ExamLock/Start-ExamLock.cmd", "ExamLock/Stop-ExamLock.cmd", "ExamLock/page/index.html"]
+    assert b"set GROUP=313\r\n" in z.read("ExamLock/Start-ExamLock.cmd")
+    assert c.get("/api/Start-ExamLock.cmd?group=a;b").status_code == 400
