@@ -21,6 +21,8 @@
 #           sudo ./netpolicy.sh passwd   change the unlock password
 #           sudo ./netpolicy.sh connect URL KEY [GROUP]   let a control panel switch the lock
 #           sudo ./netpolicy.sh disconnect                 go back to local mode (asks for the password)
+#           sudo ./netpolicy.sh menu     small menu: status, PC name shown in the panel
+#           sudo ./netpolicy.sh name [TEXT | --clear]      show or set the PC name shown in the panel
 #
 #  After the first "on" the command is installed as:  sudo netpolicy on|off|status|passwd
 #
@@ -68,6 +70,7 @@ LEAF_KEY=$HIDDEN/leaf.key
 AGENT_UNIT=/etc/systemd/system/$NAME-agent.service
 AGENT_PY=$HIDDEN/agent.py
 AGENT_JSON=$HIDDEN/agent.json
+NAME_FILE=$HIDDEN/pcname                  # PC name shown in the panel, set with: sudo netpolicy name
 AGENT_OFFSETS=$HIDDEN/agent-offsets.json
 EVENTS=$HIDDEN/events.tsv                 # events of this script (epoch<TAB>kind<TAB>text)
 VERSION=2.2
@@ -1041,13 +1044,17 @@ def call(cfg, path, payload, timeout=15):
         return json.load(r)
 
 
+def save_cfg(url, token, group):
+    old = os.umask(0o077)
+    CFG.write_text(json.dumps({"url": url, "token": token, "group": group}))
+    os.umask(old)
+
+
 def register(url, key, group, **extra):
     host = subprocess.run(["hostname"], capture_output=True, text=True).stdout.strip()[:63] or "linux"
     host = re.sub(r"[^A-Za-z0-9.-]", "-", host)
     r = call({"url": url}, "/api/agent/enroll", dict({"key": key, "hostname": host, "os": "linux", "group": group}, **extra))
-    old = os.umask(0o077)
-    CFG.write_text(json.dumps({"url": url, "token": r["token"], "group": group, "key": key}))   # key: a cloned VM enrolls itself again
-    os.umask(old)
+    save_cfg(url, r["token"], group)
     return r["token"]
 
 
@@ -1111,6 +1118,14 @@ def app_events(on):
     ev = [{"t": t, "kind": "app", "text": "opened %s (%s)" % (n, u)} for n, u in now.items() if n not in APPS]
     ev += [{"t": t, "kind": "app", "text": "closed %s (%s)" % (n, u)} for n, u in APPS.items() if n not in now]
     return ev[:50], now
+
+
+def pc_name():
+    try:
+        t = (HIDDEN / "pcname").read_text().strip()
+    except OSError:
+        return ""
+    return t if len(t) <= 40 and not re.search(r"[<>\x00-\x1f]", t) else ""
 
 
 def boot_id():
@@ -1460,10 +1475,15 @@ def step(cfg):
         events += app_ev
         r = call(cfg, "/api/agent/poll", {"state": "on" if is_active() else "off", "users": users(),
                                           "version": VERSION, "events": events, "results": pending,
-                                          "applied": applied(), "boot": boot_id()})
+                                          "applied": applied(), "boot": boot_id(), "name": pc_name()})
         if snap is not None:
             APPS = snap   # only after the panel got the lines
         APPLOG = bool(r.get("applog"))
+        if r.get("token"):   # the panel found a cloned VM: this machine gets its own token (and name) now
+            cfg["token"] = r["token"]
+            save_cfg(cfg["url"], cfg["token"], cfg["group"])
+            print("cloned VM: got a token of its own", flush=True)
+            return 2
         if new != offsets:   # only after the panel got them
             OFFSETS.write_text(json.dumps(new))
         if pending:
@@ -1479,16 +1499,6 @@ def step(cfg):
             run_after()
             return 1
         return max(2, min(int(r.get("poll", 5)), 60))
-    except urllib.error.HTTPError as e:
-        if e.code == 409 and cfg.get("key"):   # a clone of this VM is running: get a token and a name of our own
-            try:
-                cfg["token"] = register(cfg["url"], cfg["key"], cfg["group"], clone=True)
-                print("cloned VM: enrolled again", flush=True)
-            except Exception as e2:
-                print("enroll failed: %s" % e2, flush=True)
-            return 5
-        print("poll failed: %s" % e, flush=True)
-        return 10
     except Exception as e:   # panel unreachable or answered nonsense: keep the lock as it is
         print("poll failed: %s" % e, flush=True)
         return 10
@@ -1599,6 +1609,40 @@ cmd_passwd() {
     set_password
 }
 
+cmd_name() {
+    [[ -d $HIDDEN ]] || die "not installed yet: run  sudo ./$NAME.sh connect URL KEY  first"
+    if [[ $# -eq 0 ]]; then
+        echo "PC name: $(cat "$NAME_FILE" 2>/dev/null || true)"; return 0
+    fi
+    local text=$*
+    if [[ $text == --clear ]]; then
+        rm -f "$NAME_FILE"; echo "PC name cleared. The panel keeps the name it has until you rename it there."; return 0
+    fi
+    [[ ${#text} -le 40 && $text =~ ^[^\<\>[:cntrl:]]+$ ]] || die "name: 1-40 characters, no < > or control characters"
+    ( umask 077; printf '%s' "$text" > "$NAME_FILE" )
+    echo "PC name set to \"$text\". The panel shows it within a few seconds (needs the panel connection)."
+    log info "PC name set to $text (user: ${SUDO_USER:-root})"
+}
+
+cmd_menu() {
+    [[ -t 0 ]] || die "the menu needs a terminal"
+    local c n
+    while true; do
+        echo; echo "== $NAME =="
+        echo " 1) Status"
+        echo " 2) Set PC name (now: \"$(cat "$NAME_FILE" 2>/dev/null || true)\")"
+        echo " 3) Clear PC name"
+        echo " q) Quit"
+        read -r -p "> " c || return 0
+        case $c in
+            1) cmd_status ;;
+            2) read -r -p "PC name (shown in the panel): " n; [[ -n $n ]] && { cmd_name "$n" || true; } ;;
+            3) cmd_name --clear ;;
+            q|Q|"") return 0 ;;
+        esac
+    done
+}
+
 cmd_status() {
     if systemctl is-active --quiet "$NAME" 2>/dev/null; then
         echo "Exam lock: ON  (STRICT=$STRICT, port $PORT)"
@@ -1631,6 +1675,8 @@ case "${1:-}" in
     passwd)      cmd_passwd ;;
     connect)     shift; cmd_connect "$@" ;;
     disconnect)  cmd_disconnect ;;
+    name)        shift; cmd_name "$@" ;;
+    menu)        cmd_menu ;;
     _apply)      cmd_apply "${2:-}" ;;
     _prestart)   prestart ;;
     _rules-down) # only allowed while systemd is stopping the lock, use "off" otherwise
@@ -1638,5 +1684,5 @@ case "${1:-}" in
                      && die "refused, use: sudo $NAME off"
                  rules_down ;;
     _guard)      guard ;;
-    *) echo "Usage: sudo $0 on | off | status | passwd | connect URL KEY [GROUP] | disconnect"; exit 1 ;;
+    *) echo "Usage: sudo $0 on | off | status | passwd | connect URL KEY [GROUP] | disconnect | name [TEXT] | menu"; exit 1 ;;
 esac

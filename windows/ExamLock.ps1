@@ -135,13 +135,13 @@ function Send-Panel([string]$Path, $Body, [string]$Auth) {
     Invoke-RestMethod -Uri ($Server + $Path) -Method Post -Body $json -ContentType 'application/json' -Headers $headers -TimeoutSec 4 -ErrorAction Stop
 }
 
-# Boot time differs between cloned PCs that share one token (the panel answers 409 and we enrol again)
+# Boot time differs between cloned PCs that share one token (the panel then gives the clone its own token and name)
 $Boot = ''; try { $Boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToString('s') } catch { }
 $OldToken = ''
 
-function Connect-Panel([bool]$Clone = $false) {
+function Connect-Panel {
     try {
-        $r = Send-Panel '/api/agent/enroll' @{ key = $Key; hostname = ($env:COMPUTERNAME -replace '[^A-Za-z0-9.-]', '-'); os = 'windows'; group = $Group; prev = $OldToken; clone = $Clone } ''
+        $r = Send-Panel '/api/agent/enroll' @{ key = $Key; hostname = ($env:COMPUTERNAME -replace '[^A-Za-z0-9.-]', '-'); os = 'windows'; group = $Group; prev = $OldToken } ''
         ConvertTo-Json -InputObject @{ url = $Server; group = $Group; token = $r.token } -Compress | Set-Content -Path $CfgFile -ErrorAction SilentlyContinue
         $script:Token = $r.token
     } catch { $script:Token = '' }
@@ -182,6 +182,11 @@ function Sync-Panel {
         $script:Pending = @($Pending | Select-Object -Skip $sent)
         $was = $LockOn
         $script:LockOn = [bool]$r.lock
+        if ($r.token) {   # the panel found a cloned PC: it gets its own token (and name) now
+            $script:Token = $r.token
+            ConvertTo-Json -InputObject @{ url = $Server; group = $Group; token = $r.token } -Compress | Set-Content -Path $CfgFile -ErrorAction SilentlyContinue
+            return
+        }
         $script:AppLog = [bool]$r.applog
         Update-AppLog
         if ($r.notify -and $was -ne $LockOn) {   # fixed text; msg.exe exists on Pro/Education, on Home nothing is shown
@@ -191,7 +196,6 @@ function Sync-Panel {
     } catch {
         $code = 0; if ($_.Exception.Response) { $code = [int]$_.Exception.Response.StatusCode }
         if ($code -eq 401) { $script:Token = '' }   # removed in the panel: enrol again
-        if ($code -eq 409) { $script:OldToken = ''; Connect-Panel $true }   # a cloned PC uses our token: get our own name and token
     }
 }
 

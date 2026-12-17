@@ -64,11 +64,28 @@ def test_clone_gets_own_name_and_token(c):
     assert names == ["pc1", "pc1-2"]
 
 
-def test_shared_token_two_boots_is_409(c):
+def test_shared_token_two_boots_gets_own_row(c):
+    login(c)
     a = enroll(c)
     assert poll(c, a["token"], boot="A").status_code == 200
-    assert poll(c, a["token"], boot="B").status_code == 409   # a clone polls inside the window
-    assert enroll(c, clone=True)["id"] != a["id"]
+    r = poll(c, a["token"], boot="B").json()   # a clone polls inside the window: new token, new row marked as clone
+    assert r["token"] and r["token"] != a["token"]
+    assert poll(c, r["token"], boot="B").status_code == 200
+    ms = {m["hostname"]: m for g in c.get("/api/overview").json()["groups"] for m in g["machines"]}
+    assert set(ms) == {"pc1", "pc1-2"} and ms["pc1-2"]["clone"] and not ms["pc1"]["clone"]
+
+
+def test_local_pc_name_sets_label_once(c):
+    login(c)
+    t = enroll(c)["token"]
+    poll(c, t, name="Saal PC 1")
+    m = lambda: c.get("/api/overview").json()["groups"][0]["machines"][0]
+    assert m()["label"] == "Saal PC 1"
+    assert c.post(f"/api/machines/{m()['id']}", json={"label": "Teacher edit"}, headers=J).status_code == 200
+    poll(c, t, name="Saal PC 1")   # same name again: the panel edit stays
+    assert m()["label"] == "Teacher edit"
+    poll(c, t, name="<bad>")       # invalid name ignored
+    assert m()["label"] == "Teacher edit"
 
 
 def test_poll_bad_token(c):
