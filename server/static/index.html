@@ -2148,32 +2148,43 @@ async function insJobPoll() {
     ? " No answer after 30 s: it runs the change when it is back online, or it needs the updated agent." : ""));
   INS.jobT = setTimeout(insJobPoll, 2000);
 }
+function insBusy() {                 // one change at a time, said before any confirm or form
+  const busy = !!INS.job && INS.job.st === "pending";
+  if (busy) insSay("Wait until " + INS.job.what + " has finished.", true);
+  return busy;
+}
 async function insSend(steps, what) {   // for the confirm() deletions: errors go in the job line (the toast sits under the modal)
   const x = await insRun(steps, what);
   if (x) insJobLine("bad", "✕ " + what + ": " + x);
 }
 function insDelPath(p, type) {
+  if (insBusy()) return;
   if (!confirm("Delete " + p + (type === "dir" ? " and everything in it" : "") + " on " + machineName() + "? This cannot be undone.")) return;
   insSend([{ type: "delete", path: p }], "Delete " + p);
 }
 function insDelGroup(name) {
+  if (insBusy()) return;
   if (!confirm('Delete group "' + name + '" on ' + machineName() + "? Its members lose the group.")) return;
   insSend([{ type: "group_del", name }], "Delete group " + name);
 }
 function insDelUser(u) {
+  if (insBusy()) return;
   const s = mkStep("user_del", { name: u.name, remove_home: false });
   insForm({ slot: "#insUAct", title: 'Delete user "' + u.name + '" on ' + machineName() + "?" + (u.home ? " Home folder: " + u.home : ""),
             step: s, fields: ["remove_home"], verb: "Delete user", del: true, steps: () => [clean(s)] });
 }
 $("#insAddU").addEventListener("click", () => {
+  if (insBusy()) return;
   const s = mkStep("user");
   insForm({ slot: "#insUAct", title: "New user on " + machineName(), step: s, fields: ["name", "password", "groups"], verb: "Create user", steps: () => [clean(s)] });
 });
 $("#insAddG").addEventListener("click", () => {
+  if (insBusy()) return;
   const s = mkStep("group");
   insForm({ slot: "#insGAct", title: "New group on " + machineName(), step: s, fields: ["name"], verb: "Create group", steps: () => [clean(s)] });
 });
 $("#insAddF").addEventListener("click", () => {
+  if (insBusy()) return;
   const dir = INS.path, s = mkStep("dir"), lab = el("label", "field wide"), nm = el("input", "input");
   nm.type = "text"; nm.autocomplete = "off"; nm.spellcheck = false; nm.placeholder = "work"; nm.maxLength = 255;
   lab.append(el("span", null, "Folder name"), nm);
