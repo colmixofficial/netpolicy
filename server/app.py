@@ -422,7 +422,7 @@ def poll(body: Poll, request: Request):
         ins = body.inspect if isinstance(body.inspect, dict) else None
         if ins and isinstance(ins.get("id"), int):
             c.execute("UPDATE inspect SET result=?, done=?, t=? WHERE machine_id=? AND req=?",
-                      (json.dumps(clean_inspect(ins))[:60000], ins["id"], now, m["id"], ins["id"]))
+                      (json.dumps(clean_inspect(ins)), ins["id"], now, m["id"], ins["id"]))
         for r in (body.results if isinstance(body.results, list) else [])[:20]:
             if isinstance(r, dict) and isinstance(r.get("job"), int):
                 c.execute("UPDATE job_results SET status=?, log=?, updated=? WHERE job_id=? AND machine_id=? AND status='pending'",

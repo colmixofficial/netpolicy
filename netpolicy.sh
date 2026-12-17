@@ -1487,6 +1487,8 @@ def run_step(st, undo=False):
         if u:
             if not 1000 <= u.pw_uid < 60000:
                 raise StepError("system user")
+            if any(name in g.gr_mem and g.gr_name in PRIVILEGED for g in grp.getgrall()):
+                raise StepError("admin account (sudo/adm ...): not deleted from the panel")
             sh("userdel", *(["-r"] if st.get("remove_home", True) or undo else []), name)
         return "user %s removed" % name
     raise StepError("unknown step type")
