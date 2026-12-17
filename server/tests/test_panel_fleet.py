@@ -80,6 +80,11 @@ def test_group_names_and_connect_commands(tmp_path):
     assert " GROUP=313 bash" in got[3]
 
 
+def test_windows_download_links_encode_group(tmp_path):
+    assert run('winDownloads("Saal 1.b")', tmp_path) == {
+        "zip": "/api/ExamLock-windows.zip?group=Saal%201.b", "cmd": "/api/Start-ExamLock.cmd?group=Saal%201.b"}
+
+
 def test_tab_dot_summary_names(tmp_path):
     ok = [M(1), M(2)]
     got = run("[" + ",".join([
