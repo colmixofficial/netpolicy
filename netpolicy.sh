@@ -74,7 +74,7 @@ AGENT_JSON=$HIDDEN/agent.json
 NAME_FILE=$HIDDEN/pcname                  # PC name shown in the panel, set with: sudo netpolicy name
 AGENT_OFFSETS=$HIDDEN/agent-offsets.json
 EVENTS=$HIDDEN/events.tsv                 # events of this script (epoch<TAB>kind<TAB>text)
-VERSION=2.5
+VERSION=2.6
 CHROME_DIRS="/etc/opt/chrome/policies/managed /etc/chromium/policies/managed /etc/chromium-browser/policies/managed"
 
 # Settings saved by "on", read again when the lock restarts (for example after a reboot)
@@ -728,6 +728,16 @@ write_page() {
         tone("square", 466, 466, t, 0.18, 0.3, drive);
         t += 0.26;
       }
+    }
+    for (let i = 0; t - t0 < 10; i++) {               // keep going: the alarm lasts at least 10 s, however low the attempt count
+      if (i % 4 === 0) {
+        tone("square", 98, 90, t, 0.32, 0.6, drive);
+        tone("sawtooth", 104, 95, t, 0.32, 0.4, drive);
+        t += 0.42;
+      }
+      tone("sawtooth", 520, 1400, t, 0.28, 0.3);
+      tone("sawtooth", 1400, 520, t + 0.28, 0.28, 0.3);
+      t += 0.56;
     }
     return t - t0;
   }
