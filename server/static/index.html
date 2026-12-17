@@ -338,6 +338,11 @@
   .connect.empty { border-style:solid; border-color:var(--yellow); }
   .connect h3 { margin:.3rem 0 0; font-size:.95rem; color:var(--yellow); }
   .connect p { margin:0; color:var(--muted); }
+  .cgroup { display:flex; flex-wrap:wrap; align-items:end; gap:.5rem 1rem; }
+  .cgroup .field { flex:1 1 180px; max-width:280px; }
+  .cgroup .input { font-family:var(--mono); }
+  .connect .cg-err { color:#ffb3c1; font-weight:600; font-size:.88rem; }
+  .cg-err:empty { display:none; }
   .cmd { position:relative; }
   .cmd pre { margin:0; padding:.7rem .8rem; padding-right:4.8rem; background:#0d0221; border:1px solid var(--line); border-radius:8px; overflow-x:auto; font-size:.82rem; line-height:1.55; white-space:pre-wrap; word-break:break-all; }
   .cmd .btn { position:absolute; top:.35rem; right:.35rem; }
@@ -870,7 +875,17 @@
       <details class="connect" id="connect" style="margin-top:1rem">
         <summary>Connect machines</summary>
         <div class="body">
-          <p id="emptyMsg" hidden><strong style="color:var(--ink)">No machines yet.</strong> Run one command on each computer in the room. It shows up here within a few seconds, in the group you set with <code>GROUP</code>.</p>
+          <p id="emptyMsg" hidden><strong style="color:var(--ink)">No machines yet.</strong> Run one command on each computer in the room. It shows up here within a few seconds, in the group you set with <code>GROUP</code> (pick it below).</p>
+          <div class="cgroup">
+            <label class="field">Group in the commands
+              <select class="input" id="cGroup"></select>
+            </label>
+            <label class="field" id="cGroupNewL" hidden>New group name
+              <input class="input" id="cGroupNew" maxlength="40" placeholder="e.g. 314" autocomplete="off" spellcheck="false"
+                     title="Letters, digits, space, _ . - (max 40)" aria-describedby="cGroupErr">
+            </label>
+          </div>
+          <p class="cg-err" id="cGroupErr" role="alert"></p>
           <h3>Linux (as admin)</h3>
           <div class="cmd"><pre><code id="cmdLinux"></code></pre><button class="btn small" type="button" data-copy="linux">Copy</button></div>
           <h3>Windows</h3>
@@ -1016,7 +1031,7 @@ function showLogin() {
   $("#setups").hidden = true; clearTimeout(jobsT); $("#openSetups").setAttribute("aria-expanded", "false");
   if ($("#tdlg").open) $("#tdlg").close();
   $("#openTeachers").hidden = true; $("#who").textContent = "";
-  keyCache = null; shown = false; renderCmds();     // enroll key is per account: never show the previous user's
+  keyCache = null; shown = false; cgPick = ""; $("#cGroupNew").value = ""; renderCmds();    // enroll key is per account: never show the previous user's
   $("#showKey").textContent = "Show"; $("#showKey").setAttribute("aria-expanded", "false");
   $("#user").value = ""; $("#pw").value = ""; $("#user").focus();
 }
@@ -1129,6 +1144,16 @@ function seenAgo(m, now) {
   const s = Math.max(0, now - m.last_seen);
   return s < 60 ? "<1 min ago" : s < 3600 ? Math.floor(s / 60) + " min ago" : s < 86400 ? Math.floor(s / 3600) + " h ago" : Math.floor(s / 86400) + " d ago";
 }
+// same rule as GROUP_RE in app.py: not "all", not only dots and spaces
+function groupOk(n) { return /^[A-Za-z0-9 _.-]{1,40}$/.test(n) && n.toLowerCase() !== "all" && /[^. ]/.test(n); }
+function connectCmds(origin, key, group) {
+  const install = "https://raw.githubusercontent.com/colmixofficial/netpolicy/main/install.sh";
+  const g = / /.test(group) ? "'" + group + "'" : group;   // the allowed set has no quote, so single quotes are safe
+  return {
+    linux: "sudo SERVER=" + origin + " KEY=" + key + " GROUP=" + g + " bash -c \"$(wget -qO- " + install + ")\"",
+    win: "set SERVER=" + origin + "\nset KEY=" + key + "\nset GROUP=" + group,
+  };
+}
 /* fleet:end */
 
 /* ---------- fleet view state: tab (URL hash), search, filter, view, selection ---------- */
@@ -1152,7 +1177,7 @@ function indexMachines(groups) {
 }
 function rerender() { if (data) renderGroups(data.groups); }
 function syncView() {
-  syncTabs(); applyFilter(); renderSummary(); syncSel(); syncFeedMeta();
+  syncTabs(); applyFilter(); renderSummary(); syncSel(); syncFeedMeta(); renderCmds();
   document.querySelectorAll(".vtoggle [data-v]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.v === view)));
 }
 
@@ -1342,7 +1367,6 @@ function renderGroups(groups) {
   const det = $("#connect"), empty = total === 0;
   if (empty && !det.classList.contains("empty")) det.open = true;
   det.classList.toggle("empty", empty); $("#emptyMsg").hidden = !empty;
-  renderCmds();
   window.anyLocked = groups.some(g => g.lock);
   if (!$("#setups").hidden) syncRunGroups();
   renderTabs(groups); syncView();
@@ -1373,7 +1397,19 @@ function buildCard(name) {
   gll.append(glb, "APP LOG", el("small", null, "log which programs students open and close"));
   for (const l of [sl, nl, abl, gll]) { const d = l.querySelector("small"); d.className = "sr"; l.title = d.textContent; }   // description: tooltip + screen readers
   const upd = el("button", "btn small upd", "Update agents"); upd.type = "button"; upd.hidden = true;
-  tg.append(sl, nl, abl, gll, upd);
+  const cc = el("button", "btn small", "Copy connect command"); cc.type = "button";
+  cc.title = "Linux command that connects a computer to group " + name;
+  cc.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(connectCmds(location.origin, await getKey(), name).linux);
+      cc.textContent = "Copied"; setTimeout(() => { cc.textContent = "Copy connect command"; }, 1500);
+    } catch (x) {
+      if (x instanceof Unauth) return;
+      cgPick = name; renderCmds(); $("#connect").open = true;     // show it there to copy by hand
+      toast("Copy failed: select the command under Connect machines and copy it by hand.");
+    }
+  });
+  tg.append(sl, nl, abl, gll, upd, cc);
   const al = el("label", "field allow"), ai = el("input", "input");
   ai.type = "text"; ai.placeholder = "e.g. moodle.lu edulabo.lu"; ai.autocomplete = "off"; ai.spellcheck = false;
   ai.setAttribute("enterkeyhint", "done");
@@ -1640,17 +1676,33 @@ function beep(n, at) {
 }
 
 /* ---------- connect instructions ---------- */
-const INSTALL = "https://raw.githubusercontent.com/colmixofficial/netpolicy/main/install.sh";
-const MASK = "••••••••••••";
-function cmds(key) {
-  const k = key || MASK, o = location.origin;
-  return {
-    linux: "sudo SERVER=" + o + " KEY=" + k + " GROUP=313 bash -c \"$(wget -qO- " + INSTALL + ")\"",
-    win: "set SERVER=" + o + "\nset KEY=" + k + "\nset GROUP=313",
-  };
+const MASK = "••••••••••••", NEWG = "\n";       // option value for "New group…": no group name holds a newline
+let shown = false, cgPick = "", cgLast = "313", cgKey = null;   // cgPick: group picked in the chooser ("" = follow the tab)
+function cmds(key) { return connectCmds(location.origin, key || MASK, connGroup()); }
+function syncConnect() {                // chooser lists this teacher's groups; follows the tab until the teacher picks one
+  const s = $("#cGroup"), names = data && !$("#app").hidden ? data.groups.map(g => g.name) : [];
+  if (names.join("\n") !== cgKey) {
+    cgKey = names.join("\n");
+    const nw = el("option", null, "New group…"); nw.value = NEWG;
+    s.replaceChildren(...names.map(n => { const o = el("option", null, n); o.value = n; return o; }), nw);
+  }
+  if (cgPick !== NEWG && !names.includes(cgPick)) cgPick = "";   // the picked group was deleted
+  s.value = cgPick || curTab() || names[0] || NEWG;
 }
-let shown = false;
+function connGroup() {                  // a bad new name keeps the last good command
+  const s = $("#cGroup"), i = $("#cGroupNew"), isNew = s.value === NEWG, n = i.value, bad = isNew && n !== "" && !groupOk(n);
+  $("#cGroupNewL").hidden = !isNew; i.setAttribute("aria-invalid", String(bad));
+  setText($("#cGroupErr"), bad ? "Group name: letters, digits, space, _ . - (max 40), not \"all\". The commands still use " + cgLast + "." : "");
+  if (!isNew && s.value) cgLast = s.value; else if (isNew && n && !bad) cgLast = n;
+  return cgLast;
+}
+$("#cGroup").addEventListener("change", e => {
+  cgPick = e.currentTarget.value; renderCmds();
+  if (cgPick === NEWG) $("#cGroupNew").focus();
+});
+$("#cGroupNew").addEventListener("input", () => renderCmds());
 function renderCmds() {
+  syncConnect();
   const c = cmds(shown ? keyCache : null);
   $("#cmdLinux").textContent = c.linux; $("#cmdWin").textContent = c.win;
   $("#keyVal").textContent = shown && keyCache ? keyCache : MASK;

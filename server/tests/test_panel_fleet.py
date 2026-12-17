@@ -60,6 +60,19 @@ def test_sort_puts_trouble_first_and_keeps_order(tmp_path):
     assert run(f"sortMachines({json.dumps(MS)}).map(m => m.id)", tmp_path) == [4, 3, 2, 1, 5]
 
 
+def test_group_names_and_connect_commands(tmp_path):
+    got = run("[" + ",".join([
+        '["313", "Saal 1", "a.b_c-d", "x".repeat(40)].map(groupOk)',
+        '["", "all", "ALL", "..", " . ", "x".repeat(41), "a\'b", "a;b", "a$b"].map(groupOk)',
+        'connectCmds("https://h", "K", "Saal 1")',
+        'connectCmds("https://h", "K", "313").linux',
+    ]) + "]", tmp_path)
+    assert got[0] == [True] * 4 and got[1] == [False] * 9
+    assert got[2] == {"linux": "sudo SERVER=https://h KEY=K GROUP='Saal 1' bash -c \"$(wget -qO- https://raw.githubusercontent.com/colmixofficial/netpolicy/main/install.sh)\"",
+                      "win": "set SERVER=https://h\nset KEY=K\nset GROUP=Saal 1"}
+    assert " GROUP=313 bash" in got[3]
+
+
 def test_tab_dot_summary_names(tmp_path):
     ok = [M(1), M(2)]
     got = run("[" + ",".join([
