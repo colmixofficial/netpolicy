@@ -1687,7 +1687,12 @@ function syncConnect() {                // chooser lists this teacher's groups; 
     s.replaceChildren(...names.map(n => { const o = el("option", null, n); o.value = n; return o; }), nw);
   }
   if (cgPick !== NEWG && !names.includes(cgPick)) cgPick = "";   // the picked group was deleted
-  s.value = cgPick || curTab() || names[0] || NEWG;
+  s.value = cgPick || curTab() || recentGroup() || names[0] || NEWG;
+}
+function recentGroup() {                // on the All tab: the group of the machine seen last (the room being set up now)
+  let best = "", t = 0;
+  for (const g of (data && data.groups) || []) for (const m of g.machines) if ((m.last_seen || 0) > t) { t = m.last_seen; best = g.name; }
+  return best;
 }
 function connGroup() {                  // a bad new name keeps the last good command
   const s = $("#cGroup"), i = $("#cGroupNew"), isNew = s.value === NEWG, n = i.value, bad = isNew && n !== "" && !groupOk(n);
