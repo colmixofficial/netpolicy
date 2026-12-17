@@ -23,6 +23,7 @@
 #           sudo ./netpolicy.sh disconnect                 go back to local mode (asks for the password)
 #           sudo ./netpolicy.sh menu     small menu: status, PC name shown in the panel
 #           sudo ./netpolicy.sh name [TEXT | --clear]      show or set the PC name shown in the panel
+#           (connect asks for the PC name; PCNAME="Saal PC 1" answers it in advance)
 #
 #  After the first "on" the command is installed as:  sudo netpolicy on|off|status|passwd
 #
@@ -73,7 +74,7 @@ AGENT_JSON=$HIDDEN/agent.json
 NAME_FILE=$HIDDEN/pcname                  # PC name shown in the panel, set with: sudo netpolicy name
 AGENT_OFFSETS=$HIDDEN/agent-offsets.json
 EVENTS=$HIDDEN/events.tsv                 # events of this script (epoch<TAB>kind<TAB>text)
-VERSION=2.3
+VERSION=2.4
 CHROME_DIRS="/etc/opt/chrome/policies/managed /etc/chromium/policies/managed /etc/chromium-browser/policies/managed"
 
 # Settings saved by "on", read again when the lock restarts (for example after a reboot)
@@ -1599,6 +1600,18 @@ cmd_apply() {
     esac
 }
 
+# PC name shown in the panel: PCNAME=... skips the question, Enter keeps the current name (or none)
+ask_pc_name() {
+    local cur n; cur=$(cat "$NAME_FILE" 2>/dev/null || true)
+    if [[ -n ${PCNAME:-} ]]; then ( cmd_name "$PCNAME" ) || echo "PC name skipped, set it later with: sudo $NAME name TEXT"; return 0; fi
+    [[ -t 0 ]] || return 0
+    while true; do
+        read -r -p "PC name shown in the panel${cur:+ [$cur]} (Enter to ${cur:+keep}${cur:-skip}): " n || return 0
+        [[ -z $n ]] && return 0
+        ( cmd_name "$n" ) && return 0
+    done
+}
+
 cmd_connect() {
     local url=${1:-} key=${2:-} group=${3:-Default}
     [[ -n $url && -n $key ]] || die "usage: sudo $NAME connect <URL> <ENROLL_KEY> [GROUP]"
@@ -1616,6 +1629,7 @@ cmd_connect() {
     [[ -f $AGENT_UNIT ]] && allow_stop
     unprotect_all
     make_hidden
+    ask_pc_name
     local self; self=$(readlink -f "${BASH_SOURCE[0]}")
     [[ $self == "$BIN" ]] || install -m 700 "$self" "$BIN"
     write_agent
