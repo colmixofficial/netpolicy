@@ -419,6 +419,66 @@
   .m-log-empty { margin:0; padding:.7rem .8rem; color:var(--muted); font-size:.88rem; background:#150731; border:1px dashed var(--line); border-radius:8px; }
   .d-foot { display:flex; justify-content:space-between; gap:.5rem; flex-wrap:wrap; border-top:1px solid var(--line); padding-top:.8rem; }
 
+  /* machine dialog: Log | Inspect */
+  #mdlg.ins { width:min(760px,calc(100% - 1.5rem)); }
+  .m-tabs { display:flex; gap:.3rem; border-bottom:2px solid var(--line2); margin-bottom:-.3rem; }
+  .m-tab { font:inherit; font-weight:700; font-size:.9rem; color:var(--muted); background:transparent; border:2px solid transparent; border-bottom:0; border-radius:8px 8px 0 0; padding:.35rem .9rem; margin-bottom:-2px; cursor:pointer; min-height:36px; }
+  .m-tab:hover { color:var(--ink); }
+  .m-tab[aria-selected="true"] { color:var(--ink); background:var(--panel); border-color:var(--line2); border-bottom:2px solid var(--panel); box-shadow:inset 0 3px 0 var(--yellow); }
+  .m-tab:focus-visible { outline-offset:-3px; }
+  .m-ins { display:grid; gap:.6rem; }
+  .m-ins[aria-busy="true"] .ins-list { opacity:.55; }
+  .ins-state, .ins-job { margin:0; min-height:1.2em; font-size:.86rem; font-weight:600; color:var(--muted); overflow-wrap:anywhere; }
+  .ins-state.bad, .ins-job.bad { color:#ffb3c1; }
+  .ins-job { display:flex; gap:.45rem; align-items:baseline; padding:.4rem .65rem; border:1px solid var(--line); border-left:4px solid var(--k,var(--yellow)); border-radius:8px; background:#150731; color:var(--ink); }
+  .ins-job.ok { --k:var(--green); }
+  .ins-job.bad { --k:var(--red); }
+  .ins-job.wait::before { content:""; flex:none; align-self:center; width:7px; height:7px; border-radius:50%; background:var(--yellow); animation:blink 1.2s steps(2) infinite; }
+  .ins-job code { font-family:var(--mono); font-size:.82rem; color:var(--muted); font-weight:400; }
+  .ins-grid { display:grid; gap:.7rem; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); }
+  .ins-part { display:grid; gap:.35rem; align-content:start; min-width:0; }
+  .ins-part.files { grid-column:1/-1; }
+  .ins-h { display:flex; align-items:center; gap:.5rem; }
+  .ins-h h4 { margin:0; font-size:.78rem; letter-spacing:.1em; text-transform:uppercase; color:var(--muted); }
+  .ins-h .ins-n { color:var(--muted); font-size:.8rem; font-variant-numeric:tabular-nums; margin-right:auto; }
+  .ins-list { list-style:none; margin:0; padding:.15rem 0; background:#150731; border:1px solid var(--line); border-radius:8px; max-height:min(220px,30vh); overflow-y:auto; transition:opacity .15s; }
+  .files .ins-list { max-height:min(320px,40vh); }
+  .ins-list > li { display:flex; flex-wrap:wrap; align-items:center; gap:.1rem .6rem; padding:.3rem .5rem .3rem .65rem; font-size:.86rem; border-bottom:1px solid #2a1a5a; }
+  .ins-list > li:last-child { border-bottom:0; }
+  .ins-list > li:hover { background:#1e0d42; }
+  .ins-list .empty { color:var(--muted); justify-content:center; padding:.6rem; }
+  .ins-list .empty.bad { color:#ffb3c1; }
+  .ins-nm { font-family:var(--mono); font-weight:700; overflow-wrap:anywhere; }
+  .ins-meta { color:var(--muted); font-size:.8rem; font-variant-numeric:tabular-nums; font-family:var(--mono); }
+  .ins-sub { flex-basis:100%; display:flex; flex-wrap:wrap; align-items:center; gap:.2rem .5rem; color:var(--muted); font-size:.8rem; }
+  .ins-x { margin-left:auto; flex:none; min-height:28px; min-width:28px; padding:0 .4rem; font:inherit; font-size:.8rem; font-weight:700; color:#ffd0d0; background:transparent; border:1px solid transparent; border-radius:6px; cursor:pointer; }
+  .ins-x:hover, .ins-x:focus-visible { border-color:#ff6b6b; background:#4d0a16; }
+  .ins-path { font:inherit; font-family:var(--mono); font-size:.8rem; color:var(--cyan); background:transparent; border:0; padding:0; cursor:pointer; text-decoration:underline; text-underline-offset:2px; text-decoration-color:#4cc9f066; overflow-wrap:anywhere; text-align:left; }
+  .ins-path:hover { text-decoration-color:currentColor; }
+  .ins-path:disabled { color:var(--muted); text-decoration:none; cursor:default; opacity:1; }
+  .ins-crumbs { list-style:none; margin:0; padding:.3rem .55rem; display:flex; flex-wrap:wrap; align-items:center; gap:.1rem; font-family:var(--mono); font-size:.86rem; background:#120630; border:1px solid var(--line); border-radius:8px; }
+  .ins-crumbs li + li::before { content:"/"; color:var(--line2); margin:0 .25rem; }
+  .ins-crumbs li:nth-child(2)::before { content:""; margin:0; }
+  .ins-crumbs button { font:inherit; color:var(--cyan); background:transparent; border:0; padding:.1rem .2rem; border-radius:4px; cursor:pointer; }
+  .ins-crumbs button[aria-current] { color:var(--ink); font-weight:700; cursor:default; }
+  .files .ins-list > li { display:grid; grid-template-columns:18px minmax(0,1fr) minmax(0,9em) 3em 4.6em 28px; gap:.6rem; flex-wrap:nowrap; }
+  .files .ins-list .empty { display:flex; }
+  .ins-ic { width:16px; height:16px; color:var(--muted); }
+  .ins-ic.t-dir { color:var(--yellow); }
+  .ins-ic.t-link { color:var(--cyan); }
+  .ins-e { min-width:0; overflow-wrap:anywhere; font-family:var(--mono); }
+  .ins-e .ins-path { color:var(--ink); font-weight:700; text-decoration-color:#f4f1ff55; }
+  .ins-e small { color:var(--muted); font-family:inherit; }
+  .ins-og { overflow:hidden; text-overflow:ellipsis; }
+  .ins-og, .ins-md, .ins-sz { color:var(--muted); font-size:.8rem; font-family:var(--mono); font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .ins-sz { text-align:right; }
+  .ins-note { margin:0; color:var(--muted); font-size:.8rem; }
+  .ins-act { display:grid; gap:.5rem; padding:.6rem .7rem; border:2px solid var(--line2); border-left:6px solid var(--cyan); border-radius:8px; background:#1c0b40; }
+  .ins-act.del { border-left-color:#ff6b6b; }
+  .ins-act p { margin:0; font-size:.88rem; overflow-wrap:anywhere; }
+  .ins-act .step-f { grid-template-columns:repeat(auto-fill,minmax(140px,1fr)); }
+  .ins-btns { display:flex; gap:.4rem; flex-wrap:wrap; }
+
   /* teachers dialog (admin) */
   .who { align-self:center; font-family:var(--mono); font-size:.87rem; color:var(--muted); padding:0 .2rem; overflow-wrap:anywhere; }
   .who b { color:var(--ink); }
@@ -934,7 +994,39 @@
   <div class="d-in">
     <h2 id="mTitle"></h2>
     <dl id="mInfo"></dl>
-    <section class="m-log" aria-labelledby="mLogH">
+    <div class="m-tabs" role="tablist" aria-label="Machine details">
+      <button class="m-tab" type="button" role="tab" id="mTabLog" aria-controls="mLogSec" aria-selected="true">Log</button>
+      <button class="m-tab" type="button" role="tab" id="mTabIns" aria-controls="mIns" aria-selected="false" tabindex="-1">Inspect</button>
+    </div>
+    <section class="m-ins" id="mIns" role="tabpanel" aria-labelledby="mTabIns" hidden>
+      <div class="m-log-h">
+        <h3>Inspect</h3><small id="insWhen">Users, groups and folders on this machine</small>
+        <button class="btn small" type="button" id="insRefresh">Refresh</button>
+      </div>
+      <p class="m-log-empty" id="insWin" hidden>Inspector is for Linux machines.</p>
+      <p class="ins-state" id="insState" role="status"></p>
+      <p class="ins-job" id="insJob" role="status" hidden></p>
+      <div class="ins-grid" id="insBody">
+        <section class="ins-part" aria-labelledby="insUH">
+          <div class="ins-h"><h4 id="insUH">Users</h4><span class="ins-n" id="insUN"></span><button class="btn small" type="button" id="insAddU">+ User</button></div>
+          <div class="ins-slot" id="insUAct"></div>
+          <ul class="ins-list" id="insUsers" aria-labelledby="insUH"></ul>
+        </section>
+        <section class="ins-part" aria-labelledby="insGH">
+          <div class="ins-h"><h4 id="insGH">Groups</h4><span class="ins-n" id="insGN"></span><button class="btn small" type="button" id="insAddG">+ Group</button></div>
+          <div class="ins-slot" id="insGAct"></div>
+          <ul class="ins-list" id="insGroups" aria-labelledby="insGH"></ul>
+        </section>
+        <section class="ins-part files" aria-labelledby="insFH">
+          <div class="ins-h"><h4 id="insFH">Folders</h4><span class="ins-n" id="insFN"></span><button class="btn small" type="button" id="insAddF">+ Folder</button></div>
+          <ol class="ins-crumbs" id="insCrumbs" aria-label="Folder path"></ol>
+          <div class="ins-slot" id="insFAct"></div>
+          <ul class="ins-list" id="insFiles" aria-labelledby="insFH"></ul>
+          <p class="ins-note">Read only. File contents are never read.</p>
+        </section>
+      </div>
+    </section>
+    <section class="m-log" id="mLogSec" role="tabpanel" aria-labelledby="mTabLog">
       <div class="m-log-h">
         <h3 id="mLogH">Log</h3><small>Last 300 events, newest at the bottom</small>
         <button class="btn small" type="button" id="mLogRefresh">Refresh</button>
@@ -1768,6 +1860,7 @@ function openDialog(m, from) {
   $("#mGroup").placeholder = m.grp;
   const ul = $("#mLog"); ul.replaceChildren(); delete ul.dataset.key; ul.hidden = false;
   $("#mLogEmpty").hidden = true; $("#mLogErr").textContent = "";
+  insReset(); setMTab(INS.tab);
   dlg.showModal();
   loadLog(); clearInterval(logT); logT = setInterval(loadLog, 5000);
 }
@@ -1819,7 +1912,7 @@ function fillDialog() {
 const SYNC = { ok: "✓ Applied", pending: "Waiting (usually under 10 s)", unknown: "Old agent: cannot confirm, re-run connect on it",
                offline: "Offline: applies when back", "n/a": "n/a (Windows: lock only)" };
 dlg.addEventListener("close", () => {
-  const id = current && current.id; clearInterval(logT); current = null;
+  const id = current && current.id; clearInterval(logT); insReset(); current = null;
   if (opener && opener.isConnected) return opener.focus();
   // the list was rebuilt while the dialog was open: same machine if it is still shown, else the first one
   const f = document.querySelector('.m[data-id="' + id + '"]:not([hidden]) .m-open') || document.querySelector(".m:not([hidden]) .m-open");
@@ -1848,6 +1941,250 @@ $("#mName").addEventListener("submit", async e => {
     poll(true);
   } catch (x) { if (!(x instanceof Unauth)) msg.textContent = x.message || "Request failed"; }
 });
+
+/* ---------- machine inspector: read-only view (agent 2.5+), single steps on this one machine ---------- */
+const INS = { gen: 0, path: "/", tab: "log", readT: 0, job: null, jobT: 0 };   // tab: remembered between machines
+const INS_IDLE = "Users, groups and folders on this machine";
+function setMTab(t, focus) {
+  const ins = t === "ins"; INS.tab = t;
+  for (const [b, on] of [[$("#mTabLog"), !ins], [$("#mTabIns"), ins]]) { b.setAttribute("aria-selected", String(on)); b.tabIndex = on ? 0 : -1; }
+  $("#mLogSec").hidden = ins; $("#mIns").hidden = !ins; dlg.classList.toggle("ins", ins);
+  if (focus) $(ins ? "#mTabIns" : "#mTabLog").focus();
+  if (ins) insOpen();
+}
+$("#mTabLog").addEventListener("click", () => setMTab("log"));
+$("#mTabIns").addEventListener("click", () => { if (INS.tab !== "ins") setMTab("ins"); });
+$(".m-tabs").addEventListener("keydown", e => {
+  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+  e.preventDefault(); setMTab(e.key === "Home" ? "log" : e.key === "End" ? "ins" : INS.tab === "ins" ? "log" : "ins", true);
+});
+function insReset() {                  // new machine or closed dialog: drop pending reads and job polls
+  INS.gen++; clearTimeout(INS.readT); clearTimeout(INS.jobT); INS.job = null; INS.path = "/";
+  for (const id of ["#insUsers", "#insGroups", "#insFiles", "#insCrumbs", "#insUAct", "#insGAct", "#insFAct"]) $(id).replaceChildren();
+  for (const id of ["#insUN", "#insGN", "#insFN"]) $(id).textContent = "";
+  const j = $("#insJob"); j.hidden = true; j.replaceChildren(); delete j.dataset.sig;
+  $("#insWhen").textContent = INS_IDLE; $("#insWhen").removeAttribute("title"); insSay("");
+  $("#mIns").removeAttribute("aria-busy");
+}
+function insOpen() {
+  const win = !!current && current.os === "windows";
+  for (const id of ["#insBody", "#insRefresh", "#insState"]) $(id).hidden = win;
+  $("#insWin").hidden = !win; if (win) $("#insJob").hidden = true;
+  $("#insWhen").hidden = win;
+  if (!win) insRead(INS.path);
+}
+function insSay(t, bad) { const p = $("#insState"); p.textContent = t; p.classList.toggle("bad", !!bad); }
+const insLive = (gen, mid) => gen === INS.gen && !!current && current.id === mid;
+
+async function insRead(path, focus) {
+  const m = current;
+  if (!m || m.os === "windows") return;
+  const gen = ++INS.gen, mid = m.id;
+  clearTimeout(INS.readT);
+  if (path !== INS.path) insAct(null);           // a form for the old folder would create in the wrong place
+  INS.path = path; insCrumbsRender(path);
+  if (focus) $("#insCrumbs [aria-current]").focus();
+  $("#mIns").setAttribute("aria-busy", "true"); insSay("Reading " + path + " …");
+  const fail = msg => { $("#mIns").removeAttribute("aria-busy"); insSay(msg, true); $("#insFiles").replaceChildren(); $("#insFN").textContent = ""; };
+  let req;
+  try { req = (await api("POST", "/api/machines/" + mid + "/inspect", { path })).req; }
+  catch (e) { if (!(e instanceof Unauth) && insLive(gen, mid)) fail("Could not read " + path + ": " + e.message); return; }
+  const t0 = Date.now();
+  const tick = async () => {
+    if (!insLive(gen, mid)) return;
+    let r = null;
+    try { r = await api("GET", "/api/machines/" + mid + "/inspect"); } catch (e) { if (e instanceof Unauth) return; }
+    if (!insLive(gen, mid)) return;
+    // {req:0, done:0} before any request also has done === req: only our request (or a newer one) counts
+    if (r && r.req >= req && r.done === r.req && r.result) return insRender(r);
+    if (Date.now() - t0 > 20000) return fail("No answer: the machine is offline or runs an old agent (update it first).");
+    INS.readT = setTimeout(tick, 1000);
+  };
+  INS.readT = setTimeout(tick, 600);
+}
+
+function insCrumbsRender(path) {
+  const ol = $("#insCrumbs"), had = ol.contains(document.activeElement);
+  ol.replaceChildren(...insCrumbs(path).map(([label, p], i, a) => {
+    const li = el("li"), b = el("button", null, label); b.type = "button";
+    if (i === a.length - 1) b.setAttribute("aria-current", "location");
+    else { b.setAttribute("aria-label", "Open " + p); b.addEventListener("click", () => insRead(p, true)); }
+    li.append(b); return li;
+  }));
+  $("#insAddF").hidden = !insCanAdd(path);
+  if (had) ol.querySelector("[aria-current]").focus();
+}
+
+function insRender(r) {
+  const res = r.result || {}, path = res.path || INS.path;
+  const a = document.activeElement, part = a && a.closest ? a.closest(".ins-part") : null;   // keep focus in the part that is rebuilt
+  $("#mIns").removeAttribute("aria-busy"); insSay("");
+  $("#insWhen").textContent = "Last read " + hhmm(r.t); $("#insWhen").title = new Date(r.t * 1000).toLocaleString();
+  INS.path = path; insCrumbsRender(path);
+  const users = res.users || [], groups = res.groups || [], ents = res.entries || [];
+  $("#insUN").textContent = String(users.length); $("#insGN").textContent = String(groups.length);
+  $("#insUsers").replaceChildren(...(users.length ? users.map(insUser) : [insEmpty("No user accounts (uid 1000 and up).")]));
+  $("#insGroups").replaceChildren(...(groups.length ? groups.map(insGroup) : [insEmpty("No groups of normal users.")]));
+  $("#insFN").textContent = res.error ? "" : ents.length >= 300 ? "first 300" : String(ents.length);
+  $("#insFiles").replaceChildren(...(res.error ? [insEmpty("Could not read this folder: " + res.error, true)]
+    : ents.length ? ents.map(e => insEntry(e, path)) : [insEmpty("Empty folder.")]));
+  if (part && !part.contains(document.activeElement)) {
+    const f = part.querySelector("[aria-current]") || part.querySelector(".ins-h .btn:not([hidden])");
+    if (f) f.focus();
+  }
+}
+const insEmpty = (t, bad) => el("li", "empty" + (bad ? " bad" : ""), t);
+function insX(label, fn) {
+  const b = el("button", "ins-x", "✕"); b.type = "button"; b.title = label; b.setAttribute("aria-label", label);
+  b.addEventListener("click", fn); return b;
+}
+const ICON = {
+  dir: "M1.5 3.5h4.5l1.5 1.5h7v8.5h-13z",
+  file: "M3.5 1.5h6l3 3v10h-9z M9.5 1.5v3h3",
+  link: "M6.5 9.5l3-3 M7 4.8l1.6-1.6a2.4 2.4 0 0 1 3.4 3.4L10.4 8.2 M9 11.2l-1.6 1.6a2.4 2.4 0 0 1-3.4-3.4L5.6 7.8",
+};
+function insIcon(t) {
+  const s = document.createElementNS(SVGNS, "svg"), p = document.createElementNS(SVGNS, "path");
+  s.setAttribute("viewBox", "0 0 16 16"); s.setAttribute("class", "ins-ic t-" + t);
+  s.setAttribute("role", "img"); s.setAttribute("aria-label", t === "dir" ? "folder" : t === "link" ? "link" : "file");
+  p.setAttribute("d", ICON[t] || ICON.file); p.setAttribute("stroke", "currentColor"); p.setAttribute("stroke-width", "1.4");
+  p.setAttribute("stroke-linejoin", "round"); p.setAttribute("stroke-linecap", "round");
+  p.setAttribute("fill", t === "dir" ? "currentColor" : "none"); if (t === "dir") p.setAttribute("fill-opacity", ".22");
+  s.append(p); return s;
+}
+function insUser(u) {
+  const li = el("li"), sub = el("span", "ins-sub"), gs = u.groups || [];
+  li.append(el("span", "ins-nm", u.name), el("span", "ins-meta", "uid " + u.uid));
+  if (!stepErr({ type: "user_del", name: u.name })) li.append(insX("Delete user " + u.name, () => insDelUser(u)));
+  const home = el("button", "ins-path", u.home || "no home folder"); home.type = "button";
+  home.disabled = !insCanOpen(u.home);
+  home.title = home.disabled ? "Outside the folders the inspector can show" : "Show this folder";
+  home.addEventListener("click", () => insRead(u.home, true));
+  sub.append(home, el("span", null, gs.length ? "· " + gs.join(", ") : "· no groups"));
+  li.append(sub); return li;
+}
+function insGroup(g) {
+  const li = el("li"), ms = g.members || [];
+  li.append(el("span", "ins-nm", g.name), el("span", "ins-meta", "gid " + g.gid));
+  if (!stepErr({ type: "group_del", name: g.name })) li.append(insX("Delete group " + g.name, () => insDelGroup(g.name)));
+  li.append(el("span", "ins-sub", ms.length ? ms.join(", ") : "no members")); return li;
+}
+function insEntry(e, dir) {
+  const p = insChild(dir, e.name), li = el("li"), nm = el("span", "ins-e");
+  if (e.type === "dir" && insCanOpen(p)) {
+    const b = el("button", "ins-path", e.name); b.type = "button"; b.addEventListener("click", () => insRead(p, true)); nm.append(b);
+  } else {
+    nm.append(e.name);
+    if (e.type === "link") nm.append(" ", el("small", null, "link, not followed"));
+    else if (e.type === "dir") nm.title = "This name cannot be opened from the panel";
+  }
+  const og = el("span", "ins-og", e.owner ? e.owner + ":" + e.group : "–"); og.title = og.textContent;
+  li.append(insIcon(e.type), nm, og, el("span", "ins-md", e.mode || "–"), el("span", "ins-sz", e.type === "file" ? fmtSize(e.size) : ""));
+  li.append(insCanDelete(p) ? insX("Delete " + p, () => insDelPath(p, e.type)) : el("span"));
+  return li;
+}
+
+/* changes: one step job on this machine; the forms reuse the setup editor's fields and checks */
+const machineName = () => current ? dispName(current) : "this machine";
+function insAct(slot, node) {          // one open form at a time
+  for (const id of ["#insUAct", "#insGAct", "#insFAct"]) $(id).replaceChildren();
+  if (!node) return;
+  $(slot).append(node);
+  const f = node.querySelector("input, button"); if (f) f.focus();
+}
+function insForm({ slot, title, step, fields, verb, extra = [], steps, del }) {
+  const f = el("form", "ins-act" + (del ? " del" : "")), grid = el("div", "step-f"), err = el("p", "step-err");
+  f.noValidate = true; err.hidden = true; err.setAttribute("role", "alert");
+  grid.append(...extra, ...fields.map(k => buildField(step, k, () => { err.hidden = true; })));
+  const go = el("button", "btn small" + (del ? " danger" : " yellow"), verb), no = el("button", "btn small", "Cancel");
+  go.type = "submit"; no.type = "button";
+  const btns = el("div", "ins-btns"); btns.append(go, no);
+  const back = () => { const b = $(slot).closest(".ins-part").querySelector(".ins-h .btn"); insAct(null); if (b && !b.hidden) b.focus(); };
+  no.addEventListener("click", back);
+  f.append(el("p", null, title), grid, btns, err);
+  f.addEventListener("submit", async e => {
+    e.preventDefault();
+    const st = steps(), bad = typeof st === "string" ? st : stepsErrs(st)[0];
+    if (bad) { err.textContent = "Not valid yet: " + bad; err.hidden = false; return; }
+    go.disabled = true;
+    const x = await insRun(st, verb + " " + (st[0].path || st[0].name));
+    go.disabled = false;
+    if (x == null) back(); else if (x) { err.textContent = x; err.hidden = false; }
+  });
+  insAct(slot, f);
+}
+async function insRun(steps, what) {   // null = sent; else the message to show
+  const m = current;
+  if (!m) return "";
+  if (INS.job && INS.job.st === "pending") return "Wait until " + INS.job.what + " has finished.";
+  try {
+    const { job } = await api("POST", "/api/machines/" + m.id + "/steps", { steps });
+    if (!current || current.id !== m.id) return null;
+    INS.job = { id: job, what, mid: m.id, t0: Date.now(), st: "pending" };
+    insJobPoll(); return null;
+  } catch (e) { return e instanceof Unauth ? "" : e.message || "Request failed"; }
+}
+function insJobLine(cls, text, log) {
+  const p = $("#insJob"), sig = cls + "|" + text + "|" + (log || "");
+  p.hidden = false; if (p.dataset.sig === sig) return;   // same text: no repeat for screen readers
+  p.dataset.sig = sig; p.className = "ins-job " + cls;
+  p.replaceChildren(el("span", null, text)); if (log) p.append(el("code", null, log));
+}
+async function insJobPoll() {
+  const J = INS.job;
+  if (!J || !current || current.id !== J.mid) return;
+  clearTimeout(INS.jobT);
+  let r = null;
+  try { const j = ((await api("GET", "/api/jobs")) || []).find(x => x.id === J.id); r = j && j.results && j.results[0]; }
+  catch (e) { if (e instanceof Unauth) return; }
+  if (INS.job !== J) return;
+  if (r && (r.status === "ok" || r.status === "failed")) {
+    J.st = r.status;
+    insJobLine(r.status === "ok" ? "ok" : "bad", (r.status === "ok" ? "✓ " + J.what + ": done." : "✕ " + J.what + ": failed."), lastLine(r.log));
+    if (r.status === "ok" && INS.tab === "ins") insRead(INS.path);
+    return;
+  }
+  insJobLine("wait", J.what + ": waiting for the machine…" + (Date.now() - J.t0 > 30000
+    ? " No answer after 30 s: it runs the change when it is back online, or it needs the updated agent." : ""));
+  INS.jobT = setTimeout(insJobPoll, 2000);
+}
+async function insSend(steps, what) {   // for the confirm() deletions: errors go in the job line (the toast sits under the modal)
+  const x = await insRun(steps, what);
+  if (x) insJobLine("bad", "✕ " + what + ": " + x);
+}
+function insDelPath(p, type) {
+  if (!confirm("Delete " + p + (type === "dir" ? " and everything in it" : "") + " on " + machineName() + "? This cannot be undone.")) return;
+  insSend([{ type: "delete", path: p }], "Delete " + p);
+}
+function insDelGroup(name) {
+  if (!confirm('Delete group "' + name + '" on ' + machineName() + "? Its members lose the group.")) return;
+  insSend([{ type: "group_del", name }], "Delete group " + name);
+}
+function insDelUser(u) {
+  const s = mkStep("user_del", { name: u.name, remove_home: false });
+  insForm({ slot: "#insUAct", title: 'Delete user "' + u.name + '" on ' + machineName() + "?" + (u.home ? " Home folder: " + u.home : ""),
+            step: s, fields: ["remove_home"], verb: "Delete user", del: true, steps: () => [clean(s)] });
+}
+$("#insAddU").addEventListener("click", () => {
+  const s = mkStep("user");
+  insForm({ slot: "#insUAct", title: "New user on " + machineName(), step: s, fields: ["name", "password", "groups"], verb: "Create user", steps: () => [clean(s)] });
+});
+$("#insAddG").addEventListener("click", () => {
+  const s = mkStep("group");
+  insForm({ slot: "#insGAct", title: "New group on " + machineName(), step: s, fields: ["name"], verb: "Create group", steps: () => [clean(s)] });
+});
+$("#insAddF").addEventListener("click", () => {
+  const dir = INS.path, s = mkStep("dir"), lab = el("label", "field wide"), nm = el("input", "input");
+  nm.type = "text"; nm.autocomplete = "off"; nm.spellcheck = false; nm.placeholder = "work"; nm.maxLength = 255;
+  lab.append(el("span", null, "Folder name"), nm);
+  insForm({ slot: "#insFAct", title: "New folder in " + dir, step: s, fields: ["owner", "group", "mode"], verb: "Create folder", extra: [lab],
+            steps: () => {
+              const n = nm.value.trim();
+              if (!SEG_RE.test(n) || n === "." || n === "..") return "Folder name: letters, digits, space and _ . @ + - only.";
+              s.path = insChild(dir, n); return [clean(s)];
+            } });
+});
+$("#insRefresh").addEventListener("click", () => insRead(INS.path));
 
 /* ---------- teachers dialog (admin only; the server answers 403 to anyone else) ---------- */
 const tdlg = $("#tdlg");
@@ -2109,6 +2446,25 @@ function parseImport(text) {
   if (bad >= 0) return { error: "step " + (bad + 1) + ": step must be an object" };
   return { name: !Array.isArray(j) && typeof j.name === "string" ? j.name.trim().slice(0, 60) : "", steps, hints: stepsErrs(steps) };
 }
+
+// machine inspector: what a listed path may do. Same rules as inspect_ask / validate_step; the server decides.
+const insChild = (dir, name) => dir === "/" ? name : dir + "/" + name;   // at "/" the agent lists the roots by full path
+function insCrumbs(p) {               // "/home/a" -> [["/","/"],["home","/home"],["a","/home/a"]]
+  const out = [["/", "/"]];
+  if (p !== "/") p.split("/").slice(1).reduce((acc, s) => { acc += "/" + s; out.push([s, acc]); return acc; }, "");
+  return out;
+}
+const insCanOpen = p => typeof p === "string" && (p === "/" || ROOTS.includes(p) || !pathErr(p));
+const insCanDelete = p => !pathErr(p, true);      // never a root or /home/<user>
+const insCanAdd = p => p !== "/" && insCanOpen(p);  // a folder at "/" would be a new root
+function fmtSize(n) {
+  n = Number(n) || 0;
+  if (n < 1024) return n + " B";
+  const u = ["KB", "MB", "GB", "TB"]; let i = -1;
+  do { n /= 1024; i++; } while (n >= 1024 && i < u.length - 1);
+  return (n < 10 ? n.toFixed(1) : Math.round(n)) + " " + u[i];
+}
+const lastLine = log => String(log || "").split("\n").map(s => s.trim()).filter(Boolean).pop() || "";
 /* pure:end */
 
 const SU = { id: null, name: "", steps: [], dirty: false, list: [], view: "tree", sel: null, open: new Set(ROOTS), err: null };
