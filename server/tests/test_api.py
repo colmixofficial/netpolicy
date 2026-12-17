@@ -243,7 +243,7 @@ def test_app_log_switch_and_events(c):
     assert poll(c, t).json()["applog"] is False
     assert c.post("/api/groups/313", json={"applog": True}, headers=J).status_code == 200
     assert poll(c, t, events=[{"t": time.time(), "kind": "app", "text": "opened firefox (s1)"}]).json()["applog"] is True
-    assert any(e["kind"] == "app" for e in c.get("/api/overview").json()["events"])
+    assert not any(e["kind"] == "app" for e in c.get("/api/overview").json()["events"])   # first load leaves app lines out
     assert c.get("/api/overview").json()["groups"][0]["applog"] is True
 
 

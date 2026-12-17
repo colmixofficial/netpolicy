@@ -565,7 +565,7 @@ def overview(after: int = 0, uid: int = Depends(teacher)):
         sql = """SELECT e.id, e.t, e.kind, e.text, e.machine_id, m.hostname, m.grp AS grp FROM events e
                  JOIN machines m ON m.id=e.machine_id WHERE m.owner=? AND e.id>? ORDER BY e.id"""
         rows = c.execute(sql + " LIMIT 200", (uid, after)).fetchall() if after else \
-            c.execute(sql.replace("ORDER BY e.id", "ORDER BY e.id DESC") + " LIMIT 100", (uid, 0)).fetchall()[::-1]
+            c.execute(sql.replace("ORDER BY e.id", "AND e.kind!='app' ORDER BY e.id DESC") + " LIMIT 100", (uid, 0)).fetchall()[::-1]   # first load: app lines must not push attempts out
         last = c.execute("SELECT COALESCE(MAX(e.id),0) n FROM events e JOIN machines m ON m.id=e.machine_id WHERE m.owner=?", (uid,)).fetchone()["n"]
     return {"now": now, "last_id": last, "events": [dict(r) for r in rows],
             "groups": [{**g, "lock": bool(g["lock"]), "strict": bool(g["strict"]), "notify": bool(g["notify"]), "appstore": bool(g["appstore"]), "applog": bool(g["applog"]), "machines": by_group[g["name"]]} for g in groups]}
