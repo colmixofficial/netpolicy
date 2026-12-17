@@ -26,7 +26,7 @@ SESSION_SECS = 12 * 3600
 # other CDN names are not covered: check on a real machine and add names to the group's own list if needed.
 APPSTORE_HOSTS = ("api.snapcraft.io dashboard.snapcraft.io storage.snapcraftcontent.com "
                   "archive.ubuntu.com security.ubuntu.com changelogs.ubuntu.com")
-KINDS = ("attempt", "tamper", "state", "info")
+KINDS = ("attempt", "tamper", "state", "info", "app")
 STATIC = Path(__file__).parent / "static"
 
 # ---- exam setup steps ----------------------------------------------------------------
@@ -95,6 +95,8 @@ def validate_step(st):
     elif t == "user_del":
         out["name"] = _name(st.get("name"))
         out["remove_home"] = bool(st.get("remove_home", True))
+    elif t in ("logout", "reboot"):   # no fields: the agent runs them after all other steps
+        pass
     else:
         raise ValueError("unknown step type")
     return out
@@ -122,10 +124,10 @@ CREATE TABLE IF NOT EXISTS teachers(id INTEGER PRIMARY KEY AUTOINCREMENT, name T
   enroll_key TEXT NOT NULL, created REAL);
 CREATE TABLE IF NOT EXISTS groups(owner INT NOT NULL DEFAULT 0, name TEXT NOT NULL, lock INT NOT NULL DEFAULT 0, strict INT NOT NULL DEFAULT 0,
   allow_hosts TEXT NOT NULL DEFAULT '', notify INT NOT NULL DEFAULT 0, lock_since REAL NOT NULL DEFAULT 0, updated REAL NOT NULL DEFAULT 0,
-  appstore INT NOT NULL DEFAULT 0, PRIMARY KEY(owner, name));
+  appstore INT NOT NULL DEFAULT 0, applog INT NOT NULL DEFAULT 0, PRIMARY KEY(owner, name));
 CREATE TABLE IF NOT EXISTS machines(id INTEGER PRIMARY KEY AUTOINCREMENT, hostname TEXT NOT NULL, os TEXT NOT NULL,
   grp TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, created REAL, last_seen REAL DEFAULT 0, state TEXT DEFAULT 'off',
-  users TEXT DEFAULT '', ip TEXT DEFAULT '', version TEXT DEFAULT '', owner INT NOT NULL DEFAULT 0, applied TEXT, label TEXT NOT NULL DEFAULT '', UNIQUE(hostname, os));
+  users TEXT DEFAULT '', ip TEXT DEFAULT '', version TEXT DEFAULT '', owner INT NOT NULL DEFAULT 0, applied TEXT, label TEXT NOT NULL DEFAULT '', boot TEXT NOT NULL DEFAULT '', UNIQUE(hostname, os));
 CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY AUTOINCREMENT, machine_id INT NOT NULL, t REAL NOT NULL,
   kind TEXT NOT NULL, text TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS setups(id INTEGER PRIMARY KEY AUTOINCREMENT, owner INT NOT NULL DEFAULT 0, name TEXT NOT NULL, steps TEXT NOT NULL,
@@ -143,8 +145,12 @@ def migrate(c):
     cols = lambda t: [r["name"] for r in c.execute(f"PRAGMA table_info({t})")]
     if "notify" not in cols("groups"):
         c.execute("ALTER TABLE groups ADD COLUMN notify INT NOT NULL DEFAULT 0")
+    if "applog" not in cols("groups"):
+        c.execute("ALTER TABLE groups ADD COLUMN applog INT NOT NULL DEFAULT 0")
     if "label" not in cols("machines"):
         c.execute("ALTER TABLE machines ADD COLUMN label TEXT NOT NULL DEFAULT ''")
+    if "boot" not in cols("machines"):
+        c.execute("ALTER TABLE machines ADD COLUMN boot TEXT NOT NULL DEFAULT ''")
     if "applied" not in cols("machines"):
         c.execute("ALTER TABLE machines ADD COLUMN applied TEXT")
     for t in ("machines", "jobs"):
@@ -300,6 +306,12 @@ class Enroll(BaseModel):
     hostname: str
     os: str
     group: str = "Default"
+    prev: str = ""      # the token this machine used before: tells a reconnect from a clone
+    clone: bool = False  # the agent saw another machine use its token: never take over, get a new name
+
+
+LIVE_SECS = 30    # a machine name seen this recently belongs to a running machine
+CLONE_SECS = 12   # two boots polling with one token inside this window: a cloned VM
 
 
 @app.post("/api/agent/enroll")
@@ -320,14 +332,24 @@ def enroll(body: Enroll):
     token = secrets.token_urlsafe(32)
     now = time.time()
     with db() as c:
-        old = c.execute("SELECT owner FROM machines WHERE hostname=? AND os=?", (body.hostname, body.os)).fetchone()
-        if old and old["owner"] != owner:   # a machine name belongs to one teacher: no taking over another's machine
-            bad("this machine name is already used by another account", 409)
+        # A cloned VM brings its template's hostname: a live machine keeps its name, the newcomer becomes name-2, name-3, ...
+        for n in range(1, 100):
+            name = body.hostname if n == 1 else f"{body.hostname[:58]}-{n}"
+            row = c.execute("SELECT id, owner, token_hash, last_seen, created FROM machines WHERE hostname=? AND os=?", (name, body.os)).fetchone()
+            if not row:
+                break
+            if row["owner"] != owner:   # a machine name belongs to one teacher: no taking over another's machine
+                bad("this machine name is already used by another account", 409)
+            same = bool(body.prev) and not body.clone and hmac.compare_digest(sha(body.prev), row["token_hash"])
+            if same or now - max(row["last_seen"] or 0, row["created"] or 0) > LIVE_SECS:
+                break   # the same machine again, or a name nobody uses any more
+        else:
+            bad("too many machines with this name", 409)
         c.execute("INSERT OR IGNORE INTO groups(owner, name, updated) VALUES(?, ?, ?)", (owner, group, now))
         c.execute("""INSERT INTO machines(hostname, os, grp, token_hash, created, owner) VALUES(?,?,?,?,?,?)
-                     ON CONFLICT(hostname, os) DO UPDATE SET token_hash=excluded.token_hash, grp=excluded.grp, created=excluded.created""",
-                  (body.hostname, body.os, group, sha(token), now, owner))
-        mid = c.execute("SELECT id FROM machines WHERE hostname=? AND os=?", (body.hostname, body.os)).fetchone()["id"]
+                     ON CONFLICT(hostname, os) DO UPDATE SET token_hash=excluded.token_hash, grp=excluded.grp, created=excluded.created, boot=''""",
+                  (name, body.os, group, sha(token), now, owner))
+        mid = c.execute("SELECT id FROM machines WHERE hostname=? AND os=?", (name, body.os)).fetchone()["id"]
     return {"id": mid, "token": token}
 
 
@@ -337,6 +359,7 @@ class Poll(BaseModel):
     version: str = ""
     events: Any = None
     results: Any = None
+    boot: str = ""        # boot id of the machine: differs between clones that share one token
     applied: Any = None   # {"strict": bool, "hosts": str} the machine really enforces now; absent from old agents
 
 
@@ -356,14 +379,17 @@ def poll(body: Poll, request: Request):
     if not isinstance(events, list):
         events = []
     with db() as c:
-        m = c.execute("SELECT id, grp, os, owner FROM machines WHERE token_hash=?", (sha(token),)).fetchone() if token else None
+        m = c.execute("SELECT id, grp, os, owner, boot, last_seen FROM machines WHERE token_hash=?", (sha(token),)).fetchone() if token else None
         if not m:
             bad("unknown token", 401)
+        boot = _text(body.boot, 64)
+        if boot and m["boot"] and boot != m["boot"] and now - (m["last_seen"] or 0) < CLONE_SECS:
+            bad("clone", 409)   # another boot is using this token right now: the agent must enroll again
         ip = request.client.host if request.client else ""
         ap = body.applied
         ap = json.dumps([bool(ap.get("strict")), " ".join(_text(ap.get("hosts"), 500).split())]) if isinstance(ap, dict) else None
-        c.execute("UPDATE machines SET last_seen=?, state=?, users=?, ip=?, version=?, applied=? WHERE id=?",
-                  (now, "on" if body.state == "on" else "off", _text(users, 200), ip, _text(body.version, 40), ap, m["id"]))
+        c.execute("UPDATE machines SET last_seen=?, state=?, users=?, ip=?, version=?, applied=?, boot=? WHERE id=?",
+                  (now, "on" if body.state == "on" else "off", _text(users, 200), ip, _text(body.version, 40), ap, boot or m["boot"], m["id"]))
         for e in events[:500]:
             if not isinstance(e, dict):
                 continue
@@ -379,12 +405,12 @@ def poll(body: Poll, request: Request):
             if isinstance(r, dict) and isinstance(r.get("job"), int):
                 c.execute("UPDATE job_results SET status=?, log=?, updated=? WHERE job_id=? AND machine_id=? AND status='pending'",
                           ("ok" if r.get("ok") else "failed", _text(r.get("log"), 4000), now, r["job"], m["id"]))
-        g = c.execute("SELECT lock, strict, allow_hosts, notify, appstore FROM groups WHERE name=? AND owner=?", (m["grp"], m["owner"])).fetchone()
+        g = c.execute("SELECT lock, strict, allow_hosts, notify, appstore, applog FROM groups WHERE name=? AND owner=?", (m["grp"], m["owner"])).fetchone()
         jobs = [{"id": j["id"], "mode": j["mode"], "steps": json.loads(j["steps"])} for j in c.execute(
             """SELECT j.id, j.mode, j.steps FROM jobs j JOIN job_results r ON r.job_id=j.id
                WHERE r.machine_id=? AND r.status='pending' AND ?='linux' ORDER BY j.id LIMIT 3""", (m["id"], m["os"]))]
     return {"lock": bool(g and g["lock"]), "strict": bool(g and g["strict"]),
-            "allow_hosts": hosts_for(g) if g else "", "notify": bool(g and g["notify"]), "poll": 5, "jobs": jobs}
+            "allow_hosts": hosts_for(g) if g else "", "notify": bool(g and g["notify"]), "applog": bool(g and g["applog"]), "poll": 5, "jobs": jobs}
 
 
 # ---- teacher API -------------------------------------------------------------------
@@ -539,10 +565,10 @@ def overview(after: int = 0, uid: int = Depends(teacher)):
         sql = """SELECT e.id, e.t, e.kind, e.text, e.machine_id, m.hostname, m.grp AS grp FROM events e
                  JOIN machines m ON m.id=e.machine_id WHERE m.owner=? AND e.id>? ORDER BY e.id"""
         rows = c.execute(sql + " LIMIT 200", (uid, after)).fetchall() if after else \
-            c.execute(sql.replace("ORDER BY e.id", "ORDER BY e.id DESC") + " LIMIT 100", (uid, 0)).fetchall()[::-1]
+            c.execute(sql.replace("ORDER BY e.id", "AND e.kind!='app' ORDER BY e.id DESC") + " LIMIT 100", (uid, 0)).fetchall()[::-1]   # first load: app lines must not push attempts out
         last = c.execute("SELECT COALESCE(MAX(e.id),0) n FROM events e JOIN machines m ON m.id=e.machine_id WHERE m.owner=?", (uid,)).fetchone()["n"]
     return {"now": now, "last_id": last, "events": [dict(r) for r in rows],
-            "groups": [{**g, "lock": bool(g["lock"]), "strict": bool(g["strict"]), "notify": bool(g["notify"]), "appstore": bool(g["appstore"]), "machines": by_group[g["name"]]} for g in groups]}
+            "groups": [{**g, "lock": bool(g["lock"]), "strict": bool(g["strict"]), "notify": bool(g["notify"]), "appstore": bool(g["appstore"]), "applog": bool(g["applog"]), "machines": by_group[g["name"]]} for g in groups]}
 
 
 class GroupIn(BaseModel):
@@ -550,6 +576,7 @@ class GroupIn(BaseModel):
     strict: Optional[bool] = None
     notify: Optional[bool] = None
     appstore: Optional[bool] = None
+    applog: Optional[bool] = None
     allow_hosts: Optional[str] = None
 
 
@@ -578,6 +605,8 @@ def group_set(name: str, body: GroupIn, uid: int = Depends(teacher)):
             c.execute("UPDATE groups SET strict=? WHERE name=? AND owner=?", (int(body.strict), name, uid))
         if body.appstore is not None:
             c.execute("UPDATE groups SET appstore=? WHERE name=? AND owner=?", (int(body.appstore), name, uid))
+        if body.applog is not None:
+            c.execute("UPDATE groups SET applog=? WHERE name=? AND owner=?", (int(body.applog), name, uid))
         if body.notify is not None:
             c.execute("UPDATE groups SET notify=? WHERE name=? AND owner=?", (int(body.notify), name, uid))
         if allow is not None:

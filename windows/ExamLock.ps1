@@ -135,9 +135,13 @@ function Send-Panel([string]$Path, $Body, [string]$Auth) {
     Invoke-RestMethod -Uri ($Server + $Path) -Method Post -Body $json -ContentType 'application/json' -Headers $headers -TimeoutSec 4 -ErrorAction Stop
 }
 
-function Connect-Panel {
+# Boot time differs between cloned PCs that share one token (the panel answers 409 and we enrol again)
+$Boot = ''; try { $Boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToString('s') } catch { }
+$OldToken = ''
+
+function Connect-Panel([bool]$Clone = $false) {
     try {
-        $r = Send-Panel '/api/agent/enroll' @{ key = $Key; hostname = ($env:COMPUTERNAME -replace '[^A-Za-z0-9.-]', '-'); os = 'windows'; group = $Group } ''
+        $r = Send-Panel '/api/agent/enroll' @{ key = $Key; hostname = ($env:COMPUTERNAME -replace '[^A-Za-z0-9.-]', '-'); os = 'windows'; group = $Group; prev = $OldToken; clone = $Clone } ''
         ConvertTo-Json -InputObject @{ url = $Server; group = $Group; token = $r.token } -Compress | Set-Content -Path $CfgFile -ErrorAction SilentlyContinue
         $script:Token = $r.token
     } catch { $script:Token = '' }
@@ -147,8 +151,23 @@ if ($Panel) {
     # one enrolment per user; a new token is requested when the panel, group or key changed
     try {
         $cfg = Get-Content -Path $CfgFile -Raw -ErrorAction Stop | ConvertFrom-Json
-        if ($cfg.url -eq $Server -and $cfg.group -eq $Group -and $cfg.token) { $Token = $cfg.token }
+        if ($cfg.url -eq $Server -and $cfg.group -eq $Group -and $cfg.token) { $Token = $cfg.token } elseif ($cfg.token) { $OldToken = $cfg.token }
     } catch { }
+}
+
+# App log (group switch): programs with a window, opened/closed since the last poll. The first snapshot is only the baseline.
+$AppLog = $false
+$Apps = $null
+$SkipApps = 'explorer', 'ApplicationFrameHost', 'TextInputHost', 'ShellExperienceHost', 'SearchHost', 'StartMenuExperienceHost', 'LockApp'
+function Get-Apps { @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $SkipApps -notcontains $_.ProcessName } | ForEach-Object { $_.ProcessName } | Sort-Object -Unique) }
+function Update-AppLog {
+    if (-not $AppLog) { $script:Apps = $null; return }
+    $now = Get-Apps
+    if ($null -ne $Apps) {
+        foreach ($n in $now) { if ($Apps -notcontains $n) { Add-Event 'app' "opened $n ($env:USERNAME)" } }
+        foreach ($n in $Apps) { if ($now -notcontains $n) { Add-Event 'app' "closed $n ($env:USERNAME)" } }
+    }
+    $script:Apps = $now
 }
 
 # Ask the panel what to do. Panel unreachable: keep the current state (fail-safe).
@@ -159,16 +178,20 @@ function Sync-Panel {
     $sent = $batch.Count
     try {
         $state = 'off'; if ($LockOn) { $state = 'on' }
-        $r = Send-Panel '/api/agent/poll' @{ state = $state; users = $env:USERNAME; version = 'win-2.0'; events = $batch } $Token
+        $r = Send-Panel '/api/agent/poll' @{ state = $state; users = $env:USERNAME; version = 'win-2.1'; events = $batch; boot = $Boot } $Token
         $script:Pending = @($Pending | Select-Object -Skip $sent)
         $was = $LockOn
         $script:LockOn = [bool]$r.lock
+        $script:AppLog = [bool]$r.applog
+        Update-AppLog
         if ($r.notify -and $was -ne $LockOn) {   # fixed text; msg.exe exists on Pro/Education, on Home nothing is shown
             $note = 'Exam mode is OFF: internet is open again.'; if ($LockOn) { $note = 'Exam mode is ON: browsers are closed.' }
             try { Start-Process -FilePath 'msg.exe' -ArgumentList @('*', '/TIME:15', $note) -WindowStyle Hidden -ErrorAction SilentlyContinue } catch { }
         }
     } catch {
-        if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 401) { $script:Token = '' }   # removed in the panel: enrol again
+        $code = 0; if ($_.Exception.Response) { $code = [int]$_.Exception.Response.StatusCode }
+        if ($code -eq 401) { $script:Token = '' }   # removed in the panel: enrol again
+        if ($code -eq 409) { $script:OldToken = ''; Connect-Panel $true }   # a cloned PC uses our token: get our own name and token
     }
 }
 

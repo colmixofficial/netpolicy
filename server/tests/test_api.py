@@ -22,8 +22,8 @@ def login(c):
     assert c.post("/api/login", json={"password": "teacher-pass"}).status_code == 200
 
 
-def enroll(c, host="pc1", os_="linux", group="313"):
-    r = c.post("/api/agent/enroll", json={"key": "enroll-key-123456", "hostname": host, "os": os_, "group": group})
+def enroll(c, host="pc1", os_="linux", group="313", **extra):
+    r = c.post("/api/agent/enroll", json={"key": "enroll-key-123456", "hostname": host, "os": os_, "group": group, **extra})
     assert r.status_code == 200, r.text
     return r.json()
 
@@ -46,10 +46,29 @@ def test_enroll_key(c):
 
 
 def test_reenroll_replaces_token(c):
-    a, b = enroll(c), enroll(c)
+    a = enroll(c)
+    b = enroll(c, prev=a["token"])   # connect run again on the same machine
     assert a["id"] == b["id"]
     assert poll(c, a["token"]).status_code == 401
     assert poll(c, b["token"]).status_code == 200
+
+
+def test_clone_gets_own_name_and_token(c):
+    a = enroll(c)
+    b = enroll(c)                          # same hostname, no prev token: a cloned VM
+    assert a["id"] != b["id"]
+    assert poll(c, a["token"], boot="A").status_code == 200
+    assert poll(c, b["token"], boot="B").status_code == 200
+    login(c)
+    names = sorted(m["hostname"] for g in c.get("/api/overview").json()["groups"] for m in g["machines"])
+    assert names == ["pc1", "pc1-2"]
+
+
+def test_shared_token_two_boots_is_409(c):
+    a = enroll(c)
+    assert poll(c, a["token"], boot="A").status_code == 200
+    assert poll(c, a["token"], boot="B").status_code == 409   # a clone polls inside the window
+    assert enroll(c, clone=True)["id"] != a["id"]
 
 
 def test_poll_bad_token(c):
@@ -91,12 +110,12 @@ def test_events_stored_and_counted(c):
 def test_toggle_settings_reach_agent(c):
     login(c)
     t = enroll(c)["token"]
-    assert poll(c, t).json() == {"lock": False, "strict": False, "allow_hosts": "", "notify": False, "poll": 5, "jobs": []}
+    assert poll(c, t).json() == {"lock": False, "strict": False, "allow_hosts": "", "notify": False, "applog": False, "poll": 5, "jobs": []}
     c.post("/api/groups/313", json={"lock": True, "strict": True, "allow_hosts": "academy.lam.lu"}, headers=J)
     c.post("/api/groups/313", json={"notify": True}, headers=J)
     assert poll(c, t).json()["notify"] is True
     c.post("/api/groups/313", json={"notify": False}, headers=J)
-    assert poll(c, t).json() == {"lock": True, "strict": True, "allow_hosts": "academy.lam.lu", "notify": False, "poll": 5, "jobs": []}
+    assert poll(c, t).json() == {"lock": True, "strict": True, "allow_hosts": "academy.lam.lu", "notify": False, "applog": False, "poll": 5, "jobs": []}
     c.post("/api/groups/all", json={"lock": False}, headers=J)
     assert poll(c, t).json()["lock"] is False
 
@@ -216,3 +235,18 @@ def test_setup_job_flow(c):
     assert {r["status"] for r in c.get("/api/jobs").json()[0]["results"]} == {"ok", "failed"}   # a result is final
     assert c.delete(f"/api/setups/{sid}", headers=J).status_code == 200
     assert c.get("/api/jobs").json()[0]["setup_name"] == "Exam"     # the job keeps its own copy of the steps
+
+
+def test_app_log_switch_and_events(c):
+    login(c)
+    t = enroll(c)["token"]
+    assert poll(c, t).json()["applog"] is False
+    assert c.post("/api/groups/313", json={"applog": True}, headers=J).status_code == 200
+    assert poll(c, t, events=[{"t": time.time(), "kind": "app", "text": "opened firefox (s1)"}]).json()["applog"] is True
+    assert not any(e["kind"] == "app" for e in c.get("/api/overview").json()["events"])   # first load leaves app lines out
+    assert c.get("/api/overview").json()["groups"][0]["applog"] is True
+
+
+def test_logout_reboot_steps_have_no_fields(c):
+    from app import validate_steps
+    assert validate_steps([{"type": "logout", "path": "/etc", "x": 1}, {"type": "reboot"}]) == [{"type": "logout"}, {"type": "reboot"}]
