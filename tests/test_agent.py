@@ -279,3 +279,20 @@ def test_self_update_installs_only_newer_script_from_the_panel(agent, tmp_path, 
     with pytest.raises(agent.StepError):
         agent.run_step({"type": "update"})
     assert not marker.exists()
+
+
+def test_inspector_lists_folder_read_only_and_refuses_escapes(work):
+    a, me, g, base = work
+    (base / "exam").mkdir(parents=True)
+    (base / "exam" / "sub").mkdir()
+    (base / "exam" / "a.txt").write_text("secret content")
+    (base / "exam" / "out").symlink_to("/etc")
+    r = a.inspect({"id": 7, "path": str(base / "exam")})
+    assert r["id"] == 7 and "error" not in r
+    ents = {e["name"]: e for e in r["entries"]}
+    assert ents["sub"]["type"] == "dir" and ents["a.txt"]["type"] == "file" and ents["out"]["type"] == "link"
+    assert r["entries"][0]["type"] == "dir" and "secret" not in json.dumps(r)   # folders first, never file content
+    assert "error" in a.inspect({"id": 8, "path": str(base / "exam" / "out")})      # a planted symlink to /etc
+    assert "error" in a.inspect({"id": 9, "path": "/etc"})
+    assert "error" in a.inspect({"id": 10, "path": "/home/../etc"})
+    assert any(e["name"] == "/tmp" for e in a.inspect({"id": 11, "path": "/"})["entries"])

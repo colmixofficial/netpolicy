@@ -127,12 +127,12 @@ def test_events_stored_and_counted(c):
 def test_toggle_settings_reach_agent(c):
     login(c)
     t = enroll(c)["token"]
-    assert poll(c, t).json() == {"lock": False, "strict": False, "allow_hosts": "", "notify": False, "applog": False, "poll": 5, "jobs": []}
+    assert poll(c, t).json() == {"lock": False, "strict": False, "allow_hosts": "", "notify": False, "applog": False, "inspect": None, "poll": 5, "jobs": []}
     c.post("/api/groups/313", json={"lock": True, "strict": True, "allow_hosts": "academy.lam.lu"}, headers=J)
     c.post("/api/groups/313", json={"notify": True}, headers=J)
     assert poll(c, t).json()["notify"] is True
     c.post("/api/groups/313", json={"notify": False}, headers=J)
-    assert poll(c, t).json() == {"lock": True, "strict": True, "allow_hosts": "academy.lam.lu", "notify": False, "applog": False, "poll": 5, "jobs": []}
+    assert poll(c, t).json() == {"lock": True, "strict": True, "allow_hosts": "academy.lam.lu", "notify": False, "applog": False, "inspect": None, "poll": 5, "jobs": []}
     c.post("/api/groups/all", json={"lock": False}, headers=J)
     assert poll(c, t).json()["lock"] is False
 
@@ -281,3 +281,39 @@ def test_agent_script_needs_token_and_update_job(c, tmp_path, monkeypatch):
     assert r["machines"] == 1 and r["version"] == "7.1"
     assert poll(c, t).json()["jobs"][0]["steps"] == [{"type": "update"}]
     assert c.post("/api/groups/empty/update", headers=J).status_code == 409
+
+
+def test_inspector_request_answer_and_scoping(c):
+    login(c)
+    t = enroll(c)["token"]
+    mid = c.get("/api/overview").json()["groups"][0]["machines"][0]["id"]
+    assert c.post(f"/api/machines/{mid}/inspect", json={"path": "/etc"}, headers=J).status_code == 400
+    assert c.post(f"/api/machines/{mid}/inspect", json={"path": "/home/../etc"}, headers=J).status_code == 400
+    assert c.post(f"/api/machines/{mid}/inspect", json={"path": "/home/"}, headers=J).json()["req"] == 1
+    want = poll(c, t).json()["inspect"]
+    assert want == {"id": 1, "path": "/home"}
+    ans = {"id": 1, "path": "/home", "users": [{"name": "s1", "uid": 1001, "home": "/home/s1", "groups": ["s1"]}],
+           "groups": [{"name": "s1", "gid": 1001, "members": []}],
+           "entries": [{"name": "s1", "type": "weird", "owner": "s1", "group": "s1", "mode": "755", "size": 4096}] * 400}
+    assert poll(c, t, inspect=ans).json()["inspect"] is None
+    r = c.get(f"/api/machines/{mid}/inspect").json()
+    assert r["done"] == 1 and r["result"]["users"][0]["name"] == "s1" and len(r["result"]["entries"]) == 300
+    assert r["result"]["entries"][0]["type"] == "file"
+    poll(c, t, inspect={"id": 99, "path": "/", "users": [{"name": "evil"}]})   # an answer nobody asked for is ignored
+    assert c.get(f"/api/machines/{mid}/inspect").json()["result"]["users"][0]["name"] == "s1"
+    # another teacher's machine and Windows machines are not reachable
+    assert c.get("/api/machines/9999/inspect").status_code == 404
+    w = enroll(c, host="win1", os_="windows")
+    wid = [m for g in c.get("/api/overview").json()["groups"] for m in g["machines"] if m["hostname"] == "win1"][0]["id"]
+    assert c.post(f"/api/machines/{wid}/inspect", json={"path": "/"}, headers=J).status_code == 409
+
+
+def test_manual_steps_run_on_one_machine_only(c):
+    login(c)
+    a, b = enroll(c, host="pc1"), enroll(c, host="pc2")
+    ids = {m["hostname"]: m["id"] for g in c.get("/api/overview").json()["groups"] for m in g["machines"]}
+    r = c.post(f"/api/machines/{ids['pc1']}/steps", json={"steps": [{"type": "dir", "path": "/exam/x"}]}, headers=J)
+    assert r.status_code == 200
+    assert poll(c, a["token"]).json()["jobs"][0]["steps"][0]["path"] == "/exam/x"
+    assert poll(c, b["token"]).json()["jobs"] == []
+    assert c.post(f"/api/machines/{ids['pc1']}/steps", json={"steps": [{"type": "dir", "path": "/etc/x"}]}, headers=J).status_code == 400
