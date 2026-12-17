@@ -256,3 +256,26 @@ def test_notify_users_uses_fixed_text_and_skips_system_users(agent, monkeypatch)
         assert len(calls) == 1 and calls[0][-1].startswith("Exam mode is ON") and "notify-send" in calls[0]
     else:
         assert calls == []
+
+
+def test_self_update_installs_only_newer_script_from_the_panel(agent, tmp_path, monkeypatch):
+    marker = tmp_path / "marker"
+    script = tmp_path / "netpolicy.sh"
+    monkeypatch.setattr(panel, "AGENT_SCRIPT", script)
+    script.write_text(f'#!/bin/bash\nVERSION=99.0\n[ "$1" = _selfupdate ] && echo "$NETPOLICY_AGENT_TOKEN" > {marker}\nexit 0\n')
+    agent.AFTER.clear()
+    assert "updated 9.9 -> 99.0" in agent.run_step({"type": "update"})
+    assert marker.read_text().strip() == agent.cfg["token"] and agent.AFTER == {"restart"}
+    agent.AFTER.clear(); marker.unlink()
+    script.write_text('#!/bin/bash\nVERSION=1.0\nexit 0\n')
+    assert "already up to date" in agent.run_step({"type": "update"}) and not marker.exists() and not agent.AFTER
+    script.write_text("<html>nope</html>")   # the panel has no version line: it answers 404
+    with pytest.raises(OSError):
+        agent.run_step({"type": "update"})
+    script.write_text("VERSION=99.0\nno shebang\n")
+    with pytest.raises(agent.StepError):
+        agent.run_step({"type": "update"})
+    script.write_text('#!/bin/bash\nVERSION=99.0\nif then\n')   # syntax error: never run
+    with pytest.raises(agent.StepError):
+        agent.run_step({"type": "update"})
+    assert not marker.exists()

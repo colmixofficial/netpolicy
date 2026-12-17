@@ -95,7 +95,7 @@ def validate_step(st):
     elif t == "user_del":
         out["name"] = _name(st.get("name"))
         out["remove_home"] = bool(st.get("remove_home", True))
-    elif t in ("logout", "reboot"):   # no fields: the agent runs them after all other steps
+    elif t in ("logout", "reboot", "update"):   # no fields: the agent runs them after all other steps
         pass
     else:
         raise ValueError("unknown step type")
@@ -582,7 +582,7 @@ def overview(after: int = 0, uid: int = Depends(teacher)):
         rows = c.execute(sql + " LIMIT 200", (uid, after)).fetchall() if after else \
             c.execute(sql.replace("ORDER BY e.id", "AND e.kind!='app' ORDER BY e.id DESC") + " LIMIT 100", (uid, 0)).fetchall()[::-1]   # first load: app lines must not push attempts out
         last = c.execute("SELECT COALESCE(MAX(e.id),0) n FROM events e JOIN machines m ON m.id=e.machine_id WHERE m.owner=?", (uid,)).fetchone()["n"]
-    return {"now": now, "last_id": last, "events": [dict(r) for r in rows],
+    return {"now": now, "last_id": last, "agent_version": agent_version(), "events": [dict(r) for r in rows],
             "groups": [{**g, "lock": bool(g["lock"]), "strict": bool(g["strict"]), "notify": bool(g["notify"]), "appstore": bool(g["appstore"]), "applog": bool(g["applog"]), "machines": by_group[g["name"]]} for g in groups]}
 
 
@@ -792,6 +792,43 @@ def setup_run(sid: int, body: RunIn, uid: int = Depends(teacher)):
                         (st["name"], body.group, body.mode, st["steps"], time.time(), uid)).lastrowid
         c.executemany("INSERT INTO job_results(job_id, machine_id) VALUES(?,?)", [(jid, m["id"]) for m in ms])
     return {"job": jid, "machines": len(ms)}
+
+
+AGENT_SCRIPT = Path(os.environ.get("AGENT_SCRIPT", "/app/netpolicy.sh"))   # mounted from the repo checkout
+
+
+def agent_version() -> str:
+    try:
+        m = re.search(rb"^VERSION=([0-9.]+)", AGENT_SCRIPT.read_bytes(), re.M)
+        return m.group(1).decode() if m else ""
+    except OSError:
+        return ""
+
+
+@app.get("/api/agent/script")
+def agent_script(request: Request):
+    auth = request.headers.get("authorization", "")
+    token = auth[7:] if auth.lower().startswith("bearer ") else ""
+    with db() as c:
+        if not token or not c.execute("SELECT 1 FROM machines WHERE token_hash=?", (sha(token),)).fetchone():
+            bad("unknown token", 401)
+    if not agent_version():
+        bad("no agent script on this panel", 404)
+    return Response(AGENT_SCRIPT.read_bytes(), media_type="text/plain")
+
+
+@app.post("/api/groups/{name}/update")
+def group_update(name: str, uid: int = Depends(teacher)):
+    """Ask every Linux machine of the group to install the agent version this panel serves."""
+    name = check_group(name)
+    with db() as c:
+        ms = c.execute("SELECT id FROM machines WHERE grp=? AND os='linux' AND owner=?", (name, uid)).fetchall()
+        if not ms:
+            bad("no Linux machines in this group", 409)
+        jid = c.execute("INSERT INTO jobs(setup_name, grp, mode, steps, created, owner) VALUES(?,?,?,?,?,?)",
+                        ("Update agents", name, "apply", json.dumps([{"type": "update"}]), time.time(), uid)).lastrowid
+        c.executemany("INSERT INTO job_results(job_id, machine_id) VALUES(?,?)", [(jid, m["id"]) for m in ms])
+    return {"job": jid, "machines": len(ms), "version": agent_version()}
 
 
 @app.get("/api/jobs")

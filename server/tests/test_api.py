@@ -267,3 +267,17 @@ def test_app_log_switch_and_events(c):
 def test_logout_reboot_steps_have_no_fields(c):
     from app import validate_steps
     assert validate_steps([{"type": "logout", "path": "/etc", "x": 1}, {"type": "reboot"}]) == [{"type": "logout"}, {"type": "reboot"}]
+
+
+def test_agent_script_needs_token_and_update_job(c, tmp_path, monkeypatch):
+    login(c)
+    s = tmp_path / "netpolicy.sh"; s.write_text("#!/bin/bash\nVERSION=7.1\n")
+    monkeypatch.setattr(panel, "AGENT_SCRIPT", s)
+    assert c.get("/api/agent/script").status_code == 401
+    t = enroll(c)["token"]
+    assert c.get("/api/agent/script", headers={"authorization": f"Bearer {t}"}).text.startswith("#!/bin/bash")
+    assert c.get("/api/overview").json()["agent_version"] == "7.1"
+    r = c.post("/api/groups/313/update", headers=J).json()
+    assert r["machines"] == 1 and r["version"] == "7.1"
+    assert poll(c, t).json()["jobs"][0]["steps"] == [{"type": "update"}]
+    assert c.post("/api/groups/empty/update", headers=J).status_code == 409

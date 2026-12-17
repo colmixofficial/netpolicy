@@ -73,7 +73,7 @@ AGENT_JSON=$HIDDEN/agent.json
 NAME_FILE=$HIDDEN/pcname                  # PC name shown in the panel, set with: sudo netpolicy name
 AGENT_OFFSETS=$HIDDEN/agent-offsets.json
 EVENTS=$HIDDEN/events.tsv                 # events of this script (epoch<TAB>kind<TAB>text)
-VERSION=2.2
+VERSION=2.3
 CHROME_DIRS="/etc/opt/chrome/policies/managed /etc/chromium/policies/managed /etc/chromium-browser/policies/managed"
 
 # Settings saved by "on", read again when the lock restarts (for example after a reboot)
@@ -1368,6 +1368,8 @@ def run_step(st, undo=False):
         return "deleted " + st["path"]
     if undo and t in ("group_del", "user_del"):
         return "skipped (delete steps are not undone)"
+    if t == "update":
+        return "skipped (nothing to undo)" if undo else self_update()
     if t in ("logout", "reboot"):
         if undo:
             return "skipped (nothing to undo)"
@@ -1425,8 +1427,36 @@ def run_step(st, undo=False):
 AFTER = set()
 
 
+def self_update():
+    """Download the agent script of the panel; if newer, install it and restart after the result is saved."""
+    cfg = json.loads(CFG.read_text())
+    req = urllib.request.Request(cfg["url"] + "/api/agent/script", headers={"Authorization": "Bearer " + cfg["token"], "User-Agent": "netpolicy-agent"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        data = r.read(2 * 1024 * 1024)
+    m = re.search(rb"^VERSION=([0-9.]+)\s*$", data, re.M)
+    if not data.startswith(b"#!") or not m:
+        raise StepError("the panel sent something that is not the agent script")
+    new = m.group(1).decode()
+    ver = lambda v: [int(x) for x in v.split(".") if x.isdigit()]
+    if ver(new) <= ver(VERSION):
+        return "already up to date (%s)" % VERSION
+    tmp = HIDDEN / "agent-update.sh"
+    tmp.write_bytes(data)
+    try:
+        if subprocess.run(["bash", "-n", str(tmp)]).returncode:
+            raise StepError("the new script has a syntax error")
+        r = subprocess.run(["bash", str(tmp), "_selfupdate"], env=dict(os.environ, NETPOLICY_AGENT_TOKEN=cfg["token"]),
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+        if r.returncode:
+            raise StepError("install failed: " + (r.stdout + r.stderr)[-200:].replace("\n", " "))
+    finally:
+        tmp.unlink(missing_ok=True)
+    AFTER.add("restart")   # systemd (Restart=always) starts the new agent.py; the result is saved first
+    return "updated %s -> %s, agent restarts" % (VERSION, new)
+
+
 def run_after():
-    """Logout / reboot steps of finished jobs: the result is already on disk."""
+    """Logout / reboot / restart steps of finished jobs: the result is already on disk."""
     todo = set(AFTER)
     AFTER.clear()
     if "reboot" in todo:
@@ -1440,6 +1470,8 @@ def run_after():
             typ = subprocess.run(["loginctl", "show-session", f[0], "-p", "Type", "--value"], capture_output=True, text=True, timeout=10).stdout.strip()
             if typ in ("x11", "wayland", "mir"):
                 subprocess.run(["loginctl", "terminate-session", f[0]], timeout=30)
+    if "restart" in todo and "reboot" not in todo:
+        sys.exit(0)
 
 
 def run_job(job):
@@ -1536,12 +1568,28 @@ EOF
 }
 
 # Settings valid only while the agent environment carries the right token
-cmd_apply() {
-    local want=${1:-} s=$STRICT h=$ALLOW_HOSTS
-    [[ -f $AGENT_JSON && -n ${NETPOLICY_AGENT_TOKEN:-} ]] || die "refused: only the panel agent may use _apply"
+require_agent() {
+    [[ -f $AGENT_JSON && -n ${NETPOLICY_AGENT_TOKEN:-} ]] || die "refused: only the panel agent may use $1"
     python3 -c 'import hmac, json, os, sys
 ok = hmac.compare_digest(json.load(open(sys.argv[1]))["token"], os.environ["NETPOLICY_AGENT_TOKEN"])
 sys.exit(0 if ok else 1)' "$AGENT_JSON" || die "refused: wrong agent token"
+}
+
+# Run by the agent from a copy downloaded from the panel: this script becomes the installed one.
+cmd_selfupdate() {
+    require_agent _selfupdate
+    local self; self=$(readlink -f "${BASH_SOURCE[0]}")
+    unprotect_all
+    install -m 700 "$self" "$BIN"
+    write_agent
+    systemctl daemon-reload
+    protect_all
+    log info "agent updated to $VERSION by the panel"
+}
+
+cmd_apply() {
+    local want=${1:-} s=$STRICT h=$ALLOW_HOSTS
+    require_agent _apply
     if [[ -f $CONF ]]; then source "$CONF"; fi     # keeps PORT and ALLOW_USERS
     STRICT=$s; ALLOW_HOSTS=$h; TLS_PORT=$((PORT + 1))
     case "$want" in
@@ -1678,6 +1726,7 @@ case "${1:-}" in
     name)        shift; cmd_name "$@" ;;
     menu)        cmd_menu ;;
     _apply)      cmd_apply "${2:-}" ;;
+    _selfupdate) cmd_selfupdate ;;
     _prestart)   prestart ;;
     _rules-down) # only allowed while systemd is stopping the lock, use "off" otherwise
                  [[ $(systemctl is-active "$NAME" 2>/dev/null) == active ]] \
