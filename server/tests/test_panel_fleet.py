@@ -56,6 +56,13 @@ def test_needs_update_only_for_linux_with_other_version(tmp_path):
     assert got == [[2, 3], []]
 
 
+def test_update_filter_combines_with_search(tmp_path):
+    ms = json.dumps([M(1, version="2.1", label="pc-a"), M(2, version="2.4"), M(3, version="win-2.1", os="windows"), M(4, version="2.3")])
+    got = run("[" + ",".join(f'{ms}.filter(m => matchFilter(m, {json.dumps(q)}, "update", {json.dumps(v)})).map(m => m.id)'
+                             for q, v in [("", "2.4"), ("pc-a", "2.4"), ("", "")]) + "]", tmp_path)
+    assert got == [[1, 4], [1], []]
+
+
 def test_sort_puts_trouble_first_and_keeps_order(tmp_path):
     assert run(f"sortMachines({json.dumps(MS)}).map(m => m.id)", tmp_path) == [4, 3, 2, 1, 5]
 

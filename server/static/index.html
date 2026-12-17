@@ -171,6 +171,8 @@
   .sum { margin:0; display:flex; flex-wrap:wrap; align-items:center; gap:.4rem .5rem; min-height:34px; font-size:.88rem; color:var(--muted); }
   .sum > b { font-size:.72rem; letter-spacing:.1em; text-transform:uppercase; margin-right:.25rem; overflow-wrap:anywhere; }
   .sum .calm { color:var(--green); font-weight:600; }
+  .sum .sum-upd { flex-basis:100%; display:flex; flex-wrap:wrap; align-items:center; gap:.3rem .6rem; color:#ffb347; font-weight:600; }
+  .sum .sum-upd .btn { min-height:30px; border-radius:999px; font-size:.8rem; }
   .schip {
     display:inline-flex; align-items:center; gap:.45rem; min-height:34px; padding:.1rem .75rem .1rem .3rem; border-radius:8px; border:2px solid;
     background:#1c0b40; font-weight:700; cursor:pointer; box-shadow:0 3px 0 #0007; transition:transform .08s;
@@ -268,6 +270,8 @@
   .tf { padding:.15rem .4rem; border-radius:5px; background:#ff5c5c; color:var(--dark); font-size:.66rem; font-weight:800; letter-spacing:.06em; box-shadow:2px 2px 0 #000; }
   .m.bump .badge { animation:bump .5s steps(3); }
   .l-head { display:none; }
+  .m .agv { font-family:var(--mono); font-size:.78rem; color:var(--muted); opacity:.8; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .m .agv.old { color:#ffb347; opacity:1; font-weight:700; }
 
   .v-tiles .m {
     display:grid; grid-template-columns:auto minmax(0,1fr) auto; grid-template-areas:"pick name name" "user user user" "st st seen";
@@ -282,10 +286,13 @@
   .v-tiles .seen { grid-area:seen; font-size:.72rem; }
   .v-tiles .m:not(.off) .seen, .v-tiles .sync { display:none; }
   .v-tiles .flags { position:absolute; top:-9px; right:-6px; z-index:1; }
+  .v-tiles .m { grid-template-areas:"pick name name" "user user agv" "st st seen"; }
+  .v-tiles .agv { grid-area:agv; font-size:.7rem; }
+  .v-tiles .agv::before { content:"agent "; }
 
   .v-list .tiles { display:block; padding:0 0 .7rem; }
   .v-list .l-head, .v-list .m {
-    display:grid; grid-template-columns:28px minmax(9rem,1.7fr) minmax(7.5rem,.9fr) minmax(5rem,1fr) 6rem 4.6rem minmax(6.5rem,.8fr);
+    display:grid; grid-template-columns:28px minmax(9rem,1.7fr) minmax(7.5rem,.9fr) minmax(5rem,1fr) 6rem 4.6rem minmax(6.5rem,.8fr) 4.2rem;
     align-items:center; gap:0 .75rem; padding:0 1rem 0 .55rem;
   }
   .v-list .l-head { padding-block:.25rem .35rem; border-left:4px solid transparent; border-bottom:2px solid var(--line); font-size:.68rem; font-weight:700; letter-spacing:.1em; text-transform:uppercase; color:var(--muted); }
@@ -300,7 +307,8 @@
   .v-list .tf { box-shadow:none; }
   @container (max-width:700px) {
     .v-list .l-head { display:none; }
-    .v-list .m { grid-template-columns:28px minmax(0,1fr) auto; grid-template-areas:"pick name st" "pick user flags"; gap:.1rem .6rem; padding-block:.4rem; }
+    .v-list .m { grid-template-columns:28px minmax(0,1fr) auto auto; grid-template-areas:"pick name st st" "pick user agv flags"; gap:.1rem .6rem; padding-block:.4rem; }
+    .v-list .agv { grid-area:agv; }
     .v-list .pick { grid-area:pick; } .v-list .m-open { grid-area:name; } .v-list .user { grid-area:user; }
     .v-list .st { grid-area:st; justify-content:flex-end; } .v-list .flags { grid-area:flags; justify-content:flex-end; }
     .v-list .seen, .v-list .sync { display:none; }
@@ -839,6 +847,7 @@
             <button class="fchip" type="button" data-f="open" aria-pressed="false">Open</button>
             <button class="fchip" type="button" data-f="attention" aria-pressed="false" title="Has blocked attempts or a tamper alert">Attention</button>
             <button class="fchip" type="button" data-f="clone" aria-pressed="false" title="VMs detected as clones of another machine" hidden>Clones</button>
+            <button class="fchip" type="button" data-f="update" aria-pressed="false" title="Linux machines that run an older agent than the panel has" hidden>Updates</button>
           </div>
           <p class="fcount" id="fCount" aria-live="polite"></p>
           <div class="vtoggle" role="group" aria-label="View">
@@ -1122,9 +1131,9 @@ function needsAttn(m) { return !!(m.attempts || m.tamper); }
 function needsUpdate(m, v) { const mv = m.version || ""; return !!v && m.os !== "windows" && !mv.startsWith("win-") && mv !== v; }
 function mRank(m) { return m.tamper ? 0 : m.attempts ? 1 : !m.online ? 2 : 3; }
 function sortMachines(ms) { return ms.slice().sort((a, b) => mRank(a) - mRank(b)); }   // stable: server order (hostname) within a rank
-function matchFilter(m, q, f) {
+function matchFilter(m, q, f, v) {   // v: panel agent version, for the "update" filter
   const k = mKind(m);
-  if (f === "offline" ? k !== "off" : f === "locked" ? k !== "locked" : f === "open" ? k !== "open" : f === "attention" ? !needsAttn(m) : f === "clone" ? !m.clone : false) return false;
+  if (f === "offline" ? k !== "off" : f === "locked" ? k !== "locked" : f === "open" ? k !== "open" : f === "attention" ? !needsAttn(m) : f === "clone" ? !m.clone : f === "update" ? !needsUpdate(m, v) : false) return false;
   q = (q || "").trim().toLowerCase();
   return !q || [m.label, m.hostname, m.users].some(s => (s || "").toLowerCase().includes(q));
 }
@@ -1227,18 +1236,23 @@ $("#toNewGroup").addEventListener("click", () => {
   const i = $("#newGroupName"); i.scrollIntoView({ block: "center", behavior: still ? "auto" : "smooth" }); i.focus({ preventScroll: true });
 });
 
-const FLABEL = { offline: "Offline", locked: "Locked", open: "Open", attention: "Attention", clone: "Clones" };
+const FLABEL = { offline: "Offline", locked: "Locked", open: "Open", attention: "Attention", clone: "Clones", update: "Updates" };
 function applyFilter() {
   const anyClone = [...byId.values()].some(m => m.clone), cc = $('.fchip[data-f="clone"]');
   if (cc.hidden === anyClone) cc.hidden = !anyClone;
   if (!anyClone && ff === "clone") setFilter("all");      // last clone gone: do not leave an invisible chip active
-  const cur = curTab(), fil = filtering();
+  const cur = curTab(), av = agentV(), uc = $('.fchip[data-f="update"]');
+  const nUpd = [...byId.values()].filter(m => (!cur || m.grp === cur) && needsUpdate(m, av)).length;   // counted in the current tab
+  if (uc.hidden === !!nUpd) uc.hidden = !nUpd;
+  setText(uc, "Updates (" + nUpd + ")");
+  if (!nUpd && ff === "update") setFilter("all");
+  const fil = filtering();
   let shown = 0, total = 0; shownIds = new Set();
   for (const [name, c] of cards) {
     const inTab = !cur || cur === name;
     let n = 0;
     for (const li of c.list.children) {
-      const m = byId.get(+li.dataset.id), ok = !!m && matchFilter(m, fq, ff);
+      const m = byId.get(+li.dataset.id), ok = !!m && matchFilter(m, fq, ff, av);
       if (li.hidden === ok) li.hidden = !ok;
       if (ok) { n++; if (inTab) shownIds.add(m.id); }
     }
@@ -1266,7 +1280,9 @@ document.querySelectorAll(".vtoggle [data-v]").forEach(b => b.addEventListener("
 
 function renderSummary() {
   const cur = curTab(), ms = [...byId.values()].filter(m => !cur || m.grp === cur), t = tally(ms);
-  const key = JSON.stringify([cur, ms.length, t]);
+  const av = agentV(), olds = ms.filter(m => needsUpdate(m, av)), nUpd = olds.length;
+  const updGrp = cur || (olds[0] && olds[0].grp) || "";     // All tab: the first group with older agents
+  const key = JSON.stringify([cur, ms.length, t, av, nUpd, updGrp]);
   if (key === sumKey) return;
   sumKey = key;
   const box = $("#sum"), had = box.contains(document.activeElement) ? document.activeElement.dataset.k : null;
@@ -1281,8 +1297,19 @@ function renderSummary() {
   if (t.offline) parts.push(chip("off", t.offline, "offline", "offline", "offline machines"));
   if (t.tamper) parts.push(chip("tamper", t.tamper, "tamper", "attention", "machines that need attention"));
   if (t.attempts) parts.push(chip("att", t.attempts, t.attempts === 1 ? "attempt" : "attempts", "attention", "machines that need attention"));
-  box.replaceChildren(el("b", null, cur ? "Group " + cur : "All groups"),
-    ...(parts.length ? parts : [el("span", "calm", ms.length ? "✓ All online · no attempts · no tamper" : "No machines yet")]));
+  const calm = "✓ All online · no attempts · no tamper" + (av && !nUpd ? " · agents up to date (" + av + ")" : "");
+  if (!parts.length) parts.push(el("span", "calm", ms.length ? calm : "No machines yet"));
+  if (nUpd) {
+    const line = el("span", "sum-upd", nMach(nUpd) + (nUpd === 1 ? " runs" : " run") + " an older agent (panel has " + av + ")");
+    const c = cards.get(updGrp);
+    if (c) {   // in a group: its "Update agents" action; on All: go to the first group that needs it
+      const b = el("button", "btn small upd", cur ? "Update agents" : "Go to " + updGrp + " →"); b.type = "button"; b.dataset.k = "upd";
+      b.addEventListener("click", () => { if (cur) c.upd.click(); else setTab(updGrp); });
+      line.append(b);
+    }
+    parts.push(line);
+  }
+  box.replaceChildren(el("b", null, cur ? "Group " + cur : "All groups"), ...parts);
   const f = had && box.querySelector('[data-k="' + had + '"]'); if (f) f.focus();
 }
 
@@ -1419,7 +1446,7 @@ function buildCard(name) {
   opts.append(tg, al, sy);
 
   const lh = el("div", "l-head"); lh.setAttribute("aria-hidden", "true");
-  for (const t of ["", "Machine", "Status", "User", "Last seen", "Attempts", "Settings"]) lh.append(el("span", null, t));
+  for (const t of ["", "Machine", "Status", "User", "Last seen", "Attempts", "Settings", "Agent"]) lh.append(el("span", null, t));
   const list = el("ul", "tiles"); list.setAttribute("aria-label", "Machines in " + name);
   const empty = el("div", "g-empty"); const del = el("button", "btn small danger", "Delete group"); del.type = "button";
   empty.append(el("span", null, "No machines in this group."), del);
@@ -1534,7 +1561,7 @@ function updateCard(c, g) {
 const CLONE_TIP = "Cloned VM: the panel gave it its own name and ID automatically";
 function cloneBadge() { const s = el("span", "clone", "Clone"); s.title = CLONE_TIP; return s; }
 const agentV = () => (data && data.agent_version) || "";
-function updBadge(m) { const s = el("span", "clone upd-m", "Update"); s.title = "Agent " + (m.version || "?") + ", panel has " + agentV(); return s; }
+function updBadge(m) { const s = el("span", "clone upd-m", "Update → " + agentV()); s.title = "Agent " + (m.version || "?") + ", panel has " + agentV(); return s; }
 const SYNC_SHORT = { ok: "✓ applied", pending: "waiting…", unknown: "old agent", offline: "when back", "n/a": "lock only" };
 function machineItem(m, g, prevAtt, now) {
   const kind = mKind(m), name = dispName(m), user = (m.users || "").trim(), osName = m.os === "windows" ? "Windows" : "Linux";
@@ -1558,7 +1585,7 @@ function machineItem(m, g, prevAtt, now) {
   const status = kind === "off" ? "offline" : kind === "locked" ? "locked" : "open";
   b.setAttribute("aria-label", name + (name !== m.hostname ? " (" + m.hostname + ")" : "") + ", " + osName + ", " + status +
     (user ? ", user " + user : "") + (m.attempts ? ", " + m.attempts + (m.attempts === 1 ? " attempt" : " attempts") : "") +
-    (m.tamper ? ", tamper alert" : "") + (m.clone ? ", cloned VM" : "") + (old ? ", agent update available" : "") + (m.sync === "pending" ? ", settings not applied yet" : "") + ". Open for its log, name, group.");
+    (m.tamper ? ", tamper alert" : "") + (m.clone ? ", cloned VM" : "") + ", agent " + (m.version || "unknown") + (old ? ", update to " + agentV() + " available" : "") + (m.sync === "pending" ? ", settings not applied yet" : "") + ". Open for its log, name, group.");
   b.addEventListener("click", () => openDialog(byId.get(m.id) || m, b));
 
   const st = el("span", "st", status.toUpperCase());
@@ -1574,7 +1601,9 @@ function machineItem(m, g, prevAtt, now) {
     const before = prevAtt.get(String(m.id));
     if (before != null && m.attempts > before) li.classList.add("bump");
   }
-  li.append(pick, b, st, el("span", "user", user || "no user"), seen, flags, el("span", "sync s-" + m.sync, SYNC_SHORT[m.sync] || "?"));
+  const agv = el("span", "agv" + (old ? " old" : ""), m.version || "?");
+  agv.title = "Agent " + (m.version || "unknown") + (old ? ", panel has " + agentV() : "");
+  li.append(pick, b, st, el("span", "user", user || "no user"), seen, flags, el("span", "sync s-" + m.sync, SYNC_SHORT[m.sync] || "?"), agv);
   return li;
 }
 
