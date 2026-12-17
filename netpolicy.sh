@@ -74,7 +74,7 @@ AGENT_JSON=$HIDDEN/agent.json
 NAME_FILE=$HIDDEN/pcname                  # PC name shown in the panel, set with: sudo netpolicy name
 AGENT_OFFSETS=$HIDDEN/agent-offsets.json
 EVENTS=$HIDDEN/events.tsv                 # events of this script (epoch<TAB>kind<TAB>text)
-VERSION=2.4
+VERSION=2.5
 CHROME_DIRS="/etc/opt/chrome/policies/managed /etc/chromium/policies/managed /etc/chromium-browser/policies/managed"
 
 # Settings saved by "on", read again when the lock restarts (for example after a reboot)
@@ -1129,6 +1129,73 @@ def pc_name():
     return t if len(t) <= 40 and not re.search(r"[<>\x00-\x1f]", t) else ""
 
 
+def inspect_path(v):
+    """A folder the inspector may list: a root itself or below one, after resolving symlinks a student may have planted."""
+    if v != "/":
+        v = v.rstrip("/")
+        if v not in ROOTS:
+            s_path(v)
+        real = os.path.realpath(v)
+        if not any(real == r or real.startswith(r + "/") for r in ROOTS):
+            raise StepError("path leaves the allowed folders")
+    return v
+
+
+def inspect(req):
+    """Read only: users and groups of normal accounts, and the entries of one folder. No file content."""
+    out = {"id": req["id"], "path": str(req.get("path") or "/")[:300]}
+    try:
+        people = {p.pw_name: p for p in pwd.getpwall() if 1000 <= p.pw_uid < 65534}
+        members = {}
+        for g in grp.getgrall():
+            for n in g.gr_mem:
+                members.setdefault(n, []).append(g.gr_name)
+        for n, p in people.items():
+            members.setdefault(n, [])
+            try:
+                pg = grp.getgrgid(p.pw_gid).gr_name
+            except KeyError:
+                pg = str(p.pw_gid)
+            if pg not in members[n]:
+                members[n].append(pg)
+        out["users"] = [{"name": n, "uid": p.pw_uid, "home": p.pw_dir, "groups": members[n][:30]} for n, p in sorted(people.items())][:200]
+        out["groups"] = [{"name": g.gr_name, "gid": g.gr_gid, "members": g.gr_mem[:60]} for g in sorted(grp.getgrall(), key=lambda g: g.gr_name)
+                         if g.gr_gid >= 1000 and g.gr_gid < 65534 or any(m in people for m in g.gr_mem)][:200]
+        path = inspect_path(out["path"])
+        out["path"] = path
+        names = [(r, True) for r in ROOTS if os.path.isdir(r)] if path == "/" else None
+        ents = []
+        if names is not None:
+            ents = [{"name": r, "type": "dir", "owner": "", "group": "", "mode": "", "size": 0} for r, _ in names]
+        else:
+            with os.scandir(path) as it:
+                for e in it:
+                    try:
+                        st = e.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    kind = "link" if e.is_symlink() else "dir" if stmod.S_ISDIR(st.st_mode) else "file"
+                    try:
+                        o = pwd.getpwuid(st.st_uid).pw_name
+                    except KeyError:
+                        o = str(st.st_uid)
+                    try:
+                        gr = grp.getgrgid(st.st_gid).gr_name
+                    except KeyError:
+                        gr = str(st.st_gid)
+                    ents.append({"name": e.name[:120], "type": kind, "owner": o, "group": gr, "mode": "%o" % (st.st_mode & 0o777), "size": st.st_size})
+                    if len(ents) >= 300:
+                        break
+            ents.sort(key=lambda x: (x["type"] != "dir", x["name"].lower()))
+        out["entries"] = ents
+    except (StepError, OSError) as e:
+        out["error"] = str(e)[:200]
+    return out
+
+
+INSPECT_OUT = None   # the answer to the panel's last inspector request, sent with the next poll
+
+
 def boot_id():
     try:
         return pathlib.Path("/proc/sys/kernel/random/boot_id").read_text().strip()
@@ -1420,6 +1487,8 @@ def run_step(st, undo=False):
         if u:
             if not 1000 <= u.pw_uid < 60000:
                 raise StepError("system user")
+            if any(name in g.gr_mem and g.gr_name in PRIVILEGED for g in grp.getgrall()):
+                raise StepError("admin account (sudo/adm ...): not deleted from the panel")
             sh("userdel", *(["-r"] if st.get("remove_home", True) or undo else []), name)
         return "user %s removed" % name
     raise StepError("unknown step type")
@@ -1499,7 +1568,7 @@ def load_results():
 
 def step(cfg):
     """One round: send, then apply. Returns the seconds to wait."""
-    global APPS, APPLOG
+    global APPS, APPLOG, INSPECT_OUT
     try:
         offsets = load_offsets()
         events, new = read_new(offsets)
@@ -1508,7 +1577,11 @@ def step(cfg):
         events += app_ev
         r = call(cfg, "/api/agent/poll", {"state": "on" if is_active() else "off", "users": users(),
                                           "version": VERSION, "events": events, "results": pending,
-                                          "applied": applied(), "boot": boot_id(), "name": pc_name()})
+                                          "applied": applied(), "boot": boot_id(), "name": pc_name(), "inspect": INSPECT_OUT})
+        INSPECT_OUT = None   # delivered
+        want = r.get("inspect")
+        if isinstance(want, dict) and isinstance(want.get("id"), int):
+            INSPECT_OUT = inspect(want)
         if snap is not None:
             APPS = snap   # only after the panel got the lines
         APPLOG = bool(r.get("applog"))
@@ -1531,7 +1604,7 @@ def step(cfg):
                 AFTER.clear()   # a failed job does not reboot the machine
             run_after()
             return 1
-        return max(2, min(int(r.get("poll", 5)), 60))
+        return 1 if INSPECT_OUT else max(2, min(int(r.get("poll", 5)), 60))
     except Exception as e:   # panel unreachable or answered nonsense: keep the lock as it is
         print("poll failed: %s" % e, flush=True)
         return 10

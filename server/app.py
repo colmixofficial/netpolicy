@@ -136,6 +136,8 @@ CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY AUTOINCREMENT, setup_name
   mode TEXT NOT NULL, steps TEXT NOT NULL, created REAL, owner INT NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS job_results(job_id INT NOT NULL, machine_id INT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
   log TEXT NOT NULL DEFAULT '', updated REAL, PRIMARY KEY(job_id, machine_id));
+CREATE TABLE IF NOT EXISTS inspect(machine_id INT PRIMARY KEY, req INT NOT NULL DEFAULT 0, path TEXT NOT NULL DEFAULT '/',
+  done INT NOT NULL DEFAULT 0, result TEXT, t REAL);
 CREATE INDEX IF NOT EXISTS events_machine ON events(machine_id, kind, t);
 """
 
@@ -363,6 +365,7 @@ class Poll(BaseModel):
     events: Any = None
     results: Any = None
     name: Optional[str] = None   # PC name typed on the machine (sudo netpolicy name); None = old agent
+    inspect: Any = None   # answer to an inspector request: {id, path, users, groups, entries, error}
     boot: str = ""        # boot id of the machine: differs between clones that share one token
     applied: Any = None   # {"strict": bool, "hosts": str} the machine really enforces now; absent from old agents
 
@@ -416,6 +419,10 @@ def poll(body: Poll, request: Request):
                 t = now
             kind = e.get("kind") if e.get("kind") in KINDS else "info"
             c.execute("INSERT INTO events(machine_id, t, kind, text) VALUES(?,?,?,?)", (m["id"], t, kind, _text(e.get("text"), 300)))
+        ins = body.inspect if isinstance(body.inspect, dict) else None
+        if ins and isinstance(ins.get("id"), int):
+            c.execute("UPDATE inspect SET result=?, done=?, t=? WHERE machine_id=? AND req=?",
+                      (json.dumps(clean_inspect(ins)), ins["id"], now, m["id"], ins["id"]))
         for r in (body.results if isinstance(body.results, list) else [])[:20]:
             if isinstance(r, dict) and isinstance(r.get("job"), int):
                 c.execute("UPDATE job_results SET status=?, log=?, updated=? WHERE job_id=? AND machine_id=? AND status='pending'",
@@ -424,7 +431,9 @@ def poll(body: Poll, request: Request):
         jobs = [{"id": j["id"], "mode": j["mode"], "steps": json.loads(j["steps"])} for j in c.execute(
             """SELECT j.id, j.mode, j.steps FROM jobs j JOIN job_results r ON r.job_id=j.id
                WHERE r.machine_id=? AND r.status='pending' AND ?='linux' ORDER BY j.id LIMIT 3""", (m["id"], m["os"]))]
+        want = c.execute("SELECT req, path FROM inspect WHERE machine_id=? AND req>done", (m["id"],)).fetchone()
     return {"lock": bool(g and g["lock"]), "strict": bool(g and g["strict"]),
+            "inspect": {"id": want["req"], "path": want["path"]} if want else None,
             "allow_hosts": hosts_for(g) if g else "", "notify": bool(g and g["notify"]), "applog": bool(g and g["applog"]), "poll": 5, "jobs": jobs}
 
 
@@ -672,6 +681,81 @@ def machine_delete(mid: int, uid: int = Depends(teacher)):
             c.execute("DELETE FROM job_results WHERE machine_id=?", (mid,))
             c.execute("DELETE FROM machines WHERE id=?", (mid,))
     return {"ok": True}
+
+
+def _s(v, n=80):
+    return str(v if v is not None else "")[:n]
+
+
+def clean_inspect(r):
+    """What a machine reports about itself: only plain, bounded values reach the database."""
+    def rows(key, cap, fn):
+        v = r.get(key)
+        return [fn(x) for x in v[:cap] if isinstance(x, dict)] if isinstance(v, list) else []
+    return {"path": _s(r.get("path"), 300), "error": _s(r.get("error"), 200),
+            "users": rows("users", 200, lambda x: {"name": _s(x.get("name"), 40), "uid": int(x.get("uid") or 0), "home": _s(x.get("home"), 100),
+                                                   "groups": [_s(g, 40) for g in (x.get("groups") or [])[:30]]}),
+            "groups": rows("groups", 200, lambda x: {"name": _s(x.get("name"), 40), "gid": int(x.get("gid") or 0),
+                                                     "members": [_s(g, 40) for g in (x.get("members") or [])[:60]]}),
+            "entries": rows("entries", 300, lambda x: {"name": _s(x.get("name"), 120), "type": x.get("type") if x.get("type") in ("dir", "file", "link") else "file",
+                                                       "owner": _s(x.get("owner"), 40), "group": _s(x.get("group"), 40), "mode": _s(x.get("mode"), 4),
+                                                       "size": int(x.get("size") or 0)})}
+
+
+class InspectIn(BaseModel):
+    path: str = "/"
+
+
+def _linux_machine(c, mid, uid):
+    m = c.execute("SELECT id, hostname, os, grp FROM machines WHERE id=? AND owner=?", (mid, uid)).fetchone()
+    if not m:
+        bad("no such machine", 404)
+    if m["os"] != "linux":
+        bad("only Linux machines can be inspected", 409)
+    return m
+
+
+@app.post("/api/machines/{mid}/inspect")
+def inspect_ask(mid: int, body: InspectIn, uid: int = Depends(teacher)):
+    """Ask the machine for its users, groups and the content of one folder (read only; it answers on its next poll)."""
+    path = body.path.rstrip("/") or "/"
+    if path != "/" and path not in STEP_ROOTS:
+        try:
+            path = _path(path)
+        except ValueError as e:
+            bad(str(e))
+    with db() as c:
+        _linux_machine(c, mid, uid)
+        c.execute("""INSERT INTO inspect(machine_id, req, path, done) VALUES(?,1,?,0)
+                     ON CONFLICT(machine_id) DO UPDATE SET req=req+1, path=excluded.path""", (mid, path))
+        req = c.execute("SELECT req FROM inspect WHERE machine_id=?", (mid,)).fetchone()["req"]
+    return {"req": req}
+
+
+@app.get("/api/machines/{mid}/inspect")
+def inspect_get(mid: int, uid: int = Depends(teacher)):
+    with db() as c:
+        _linux_machine(c, mid, uid)
+        r = c.execute("SELECT req, path, done, result, t FROM inspect WHERE machine_id=?", (mid,)).fetchone()
+    if not r:
+        return {"req": 0, "done": 0, "result": None}
+    return {"req": r["req"], "done": r["done"], "path": r["path"], "t": r["t"], "result": json.loads(r["result"]) if r["result"] else None}
+
+
+class StepsIn(BaseModel):
+    steps: list
+
+
+@app.post("/api/machines/{mid}/steps")
+def machine_steps(mid: int, body: StepsIn, uid: int = Depends(teacher)):
+    """Run fixed steps (folder, user, group, delete ...) on this one machine."""
+    steps = validate_steps(body.steps)
+    with db() as c:
+        m = _linux_machine(c, mid, uid)
+        jid = c.execute("INSERT INTO jobs(setup_name, grp, mode, steps, created, owner) VALUES(?,?,?,?,?,?)",
+                        ("Manual: " + m["hostname"], m["grp"], "apply", json.dumps(steps), time.time(), uid)).lastrowid
+        c.execute("INSERT INTO job_results(job_id, machine_id) VALUES(?,?)", (jid, mid))
+    return {"job": jid}
 
 
 @app.get("/api/machines/{mid}/events")
