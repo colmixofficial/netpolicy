@@ -351,6 +351,9 @@
   .cgroup .input { font-family:var(--mono); }
   .connect .cg-err { color:#ffb3c1; font-weight:600; font-size:.88rem; }
   .cg-err:empty { display:none; }
+  .connect .dl { display:flex; flex-wrap:wrap; gap:.5rem; }
+  .connect .dl .btn[aria-disabled="true"] { opacity:.55; cursor:not-allowed; }
+  .connect .dl-note { font-size:.85rem; margin-top:-.35rem; }
   .cmd { position:relative; }
   .cmd pre { margin:0; padding:.7rem .8rem; padding-right:4.8rem; background:#0d0221; border:1px solid var(--line); border-radius:8px; overflow-x:auto; font-size:.82rem; line-height:1.55; white-space:pre-wrap; word-break:break-all; }
   .cmd .btn { position:absolute; top:.35rem; right:.35rem; }
@@ -958,7 +961,12 @@
           <h3>Linux (as admin)</h3>
           <div class="cmd"><pre><code id="cmdLinux"></code></pre><button class="btn small" type="button" data-copy="linux">Copy</button></div>
           <h3>Windows</h3>
-          <p>Open <code>Start-ExamLock.cmd</code> in a text editor, set these three lines at the top, save, then run it as administrator.</p>
+          <div class="dl">
+            <a class="btn small yellow" id="dlZip" download="ExamLock.zip">Download ExamLock.zip</a>
+            <a class="btn small" id="dlCmd" download="Start-ExamLock.cmd">Download Start-ExamLock.cmd only</a>
+          </div>
+          <p class="dl-note">The file contains your enroll key. Give it only to the PCs of your room.</p>
+          <p>Download the zip, unzip it on the PC, double-click <code>Start-ExamLock.cmd</code>. The zip already contains this panel's address, your enroll key and the group. To fill it in by hand instead, set these three lines at the top of <code>Start-ExamLock.cmd</code>:</p>
           <div class="cmd"><pre><code id="cmdWin"></code></pre><button class="btn small" type="button" data-copy="win">Copy</button></div>
           <div class="key">
             <span>Enroll key:</span> <code id="keyVal">••••••••••••</code>
@@ -1254,6 +1262,10 @@ function connectCmds(origin, key, group) {
     linux: "sudo SERVER=" + origin + " KEY=" + key + " GROUP=" + g + " bash -c \"$(wget -qO- " + install + ")\"",
     win: "set SERVER=" + origin + "\nset KEY=" + key + "\nset GROUP=" + group,
   };
+}
+function winDownloads(group) {          // Windows files with this panel, the teacher's key and the group filled in by the server
+  const q = "?group=" + encodeURIComponent(group);
+  return { zip: "/api/ExamLock-windows.zip" + q, cmd: "/api/Start-ExamLock.cmd" + q };
 }
 /* fleet:end */
 
@@ -1818,7 +1830,7 @@ function recentGroup() {                // on the All tab: the group of the mach
 function connGroup() {                  // a bad new name keeps the last good command
   const s = $("#cGroup"), i = $("#cGroupNew"), isNew = s.value === NEWG, n = i.value, bad = isNew && n !== "" && !groupOk(n);
   $("#cGroupNewL").hidden = !isNew; i.setAttribute("aria-invalid", String(bad));
-  setText($("#cGroupErr"), bad ? "Group name: letters, digits, space, _ . - (max 40), not \"all\". The commands still use " + cgLast + "." : "");
+  setText($("#cGroupErr"), bad ? "Group name: letters, digits, space, _ . - (max 40), not \"all\". The commands still use " + cgLast + ", downloads are off." : "");
   if (!isNew && s.value) cgLast = s.value; else if (isNew && n && !bad) cgLast = n;
   return cgLast;
 }
@@ -1831,6 +1843,12 @@ function renderCmds() {
   syncConnect();
   const c = cmds(shown ? keyCache : null);
   $("#cmdLinux").textContent = c.linux; $("#cmdWin").textContent = c.win;
+  const off = $("#cGroupNew").getAttribute("aria-invalid") === "true", d = winDownloads(cgLast);   // set by connGroup() above
+  for (const [id, href] of [["#dlZip", d.zip], ["#dlCmd", d.cmd]]) {
+    const a = $(id);                    // an anchor without href is inert and leaves the tab order
+    if (off) { a.removeAttribute("href"); a.setAttribute("aria-disabled", "true"); }
+    else { a.href = href; a.removeAttribute("aria-disabled"); }
+  }
   $("#keyVal").textContent = shown && keyCache ? keyCache : MASK;
 }
 async function getKey() {

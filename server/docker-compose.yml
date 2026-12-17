@@ -9,6 +9,7 @@ services:
     volumes:
       - examlock-data:/data
       - ../netpolicy.sh:/app/netpolicy.sh:ro   # served to agents for "Update agents"
+      - ../windows:/app/windows:ro             # Windows download (zip, cmd)
     ports:
       - "127.0.0.1:8095:8000"
     mem_limit: 256m
