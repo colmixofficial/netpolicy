@@ -1625,7 +1625,7 @@ cmd_connect() {
         die "could not connect to the panel"
     fi
     chmod 600 "$AGENT_JSON"
-    rm -f "$AGENT_OFFSETS"
+    rm -f "$AGENT_OFFSETS" "$HIDDEN/agent-results.json" "$HIDDEN/agent-update.sh"   # nothing of the old agent's state stays
     protect_all
     allow_stop                                  # the unit refuses restarts until this drop-in exists
     systemctl enable "$NAME-agent" >/dev/null 2>&1
