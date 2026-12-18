@@ -26,7 +26,9 @@ SESSION_SECS = 12 * 3600
 # other CDN names are not covered: check on a real machine and add names to the group's own list if needed.
 APPSTORE_HOSTS = ("api.snapcraft.io dashboard.snapcraft.io storage.snapcraftcontent.com "
                   "archive.ubuntu.com security.ubuntu.com changelogs.ubuntu.com")
-KINDS = ("attempt", "tamper", "state", "info", "app")
+_purged = 0.0
+KINDS = ("attempt", "tamper", "state", "info", "app", "web")
+PERSONAL_DAYS = 14   # app and web lines are deleted after this many days
 STATIC = Path(__file__).parent / "static"
 
 # ---- exam setup steps ----------------------------------------------------------------
@@ -138,7 +140,7 @@ CREATE TABLE IF NOT EXISTS teachers(id INTEGER PRIMARY KEY AUTOINCREMENT, name T
   enroll_key TEXT NOT NULL, created REAL);
 CREATE TABLE IF NOT EXISTS groups(owner INT NOT NULL DEFAULT 0, name TEXT NOT NULL, lock INT NOT NULL DEFAULT 0, strict INT NOT NULL DEFAULT 0,
   allow_hosts TEXT NOT NULL DEFAULT '', notify INT NOT NULL DEFAULT 0, lock_since REAL NOT NULL DEFAULT 0, updated REAL NOT NULL DEFAULT 0,
-  appstore INT NOT NULL DEFAULT 0, applog INT NOT NULL DEFAULT 0, PRIMARY KEY(owner, name));
+  appstore INT NOT NULL DEFAULT 0, applog INT NOT NULL DEFAULT 0, weblog INT NOT NULL DEFAULT 0, PRIMARY KEY(owner, name));
 CREATE TABLE IF NOT EXISTS machines(id INTEGER PRIMARY KEY AUTOINCREMENT, hostname TEXT NOT NULL, os TEXT NOT NULL,
   grp TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, created REAL, last_seen REAL DEFAULT 0, state TEXT DEFAULT 'off',
   users TEXT DEFAULT '', ip TEXT DEFAULT '', version TEXT DEFAULT '', owner INT NOT NULL DEFAULT 0, applied TEXT, label TEXT NOT NULL DEFAULT '', boot TEXT NOT NULL DEFAULT '', agent_name TEXT NOT NULL DEFAULT '', dup INT NOT NULL DEFAULT 0, UNIQUE(hostname, os));
@@ -161,6 +163,8 @@ def migrate(c):
     cols = lambda t: [r["name"] for r in c.execute(f"PRAGMA table_info({t})")]
     if "notify" not in cols("groups"):
         c.execute("ALTER TABLE groups ADD COLUMN notify INT NOT NULL DEFAULT 0")
+    if "weblog" not in cols("groups"):
+        c.execute("ALTER TABLE groups ADD COLUMN weblog INT NOT NULL DEFAULT 0")
     if "applog" not in cols("groups"):
         c.execute("ALTER TABLE groups ADD COLUMN applog INT NOT NULL DEFAULT 0")
     if "label" not in cols("machines"):
@@ -413,7 +417,7 @@ def poll(body: Poll, request: Request):
             new = secrets.token_urlsafe(32)
             c.execute("INSERT INTO machines(hostname, os, grp, token_hash, created, owner, boot, dup) VALUES(?,?,?,?,?,?,?,1)",
                       (name, m["os"], m["grp"], sha(new), now, m["owner"], boot))
-            return {"token": new, "lock": False, "strict": False, "allow_hosts": "", "notify": False, "applog": False, "poll": 2, "jobs": []}
+            return {"token": new, "lock": False, "strict": False, "allow_hosts": "", "notify": False, "applog": False, "weblog": False, "poll": 2, "jobs": []}
         ip = request.client.host if request.client else ""
         ap = body.applied
         ap = json.dumps([bool(ap.get("strict")), " ".join(_text(ap.get("hosts"), 500).split())]) if isinstance(ap, dict) else None
@@ -422,6 +426,10 @@ def poll(body: Poll, request: Request):
         name = body.name if isinstance(body.name, str) and LABEL_RE.fullmatch(body.name.strip()) else None
         if name is not None and name.strip() != m["agent_name"]:   # a new local name wins once; the panel can rename again later
             c.execute("UPDATE machines SET agent_name=?, label=? WHERE id=?", (name.strip(), name.strip(), m["id"]))
+        global _purged
+        if now - _purged > 3600:   # data protection: browsing and app lines do not stay
+            _purged = now
+            c.execute("DELETE FROM events WHERE kind IN ('app','web') AND t<?", (now - PERSONAL_DAYS * 86400,))
         for e in events[:500]:
             if not isinstance(e, dict):
                 continue
@@ -441,14 +449,14 @@ def poll(body: Poll, request: Request):
             if isinstance(r, dict) and isinstance(r.get("job"), int):
                 c.execute("UPDATE job_results SET status=?, log=?, updated=? WHERE job_id=? AND machine_id=? AND status='pending'",
                           ("ok" if r.get("ok") else "failed", _text(r.get("log"), 4000), now, r["job"], m["id"]))
-        g = c.execute("SELECT lock, strict, allow_hosts, notify, appstore, applog FROM groups WHERE name=? AND owner=?", (m["grp"], m["owner"])).fetchone()
+        g = c.execute("SELECT lock, strict, allow_hosts, notify, appstore, applog, weblog FROM groups WHERE name=? AND owner=?", (m["grp"], m["owner"])).fetchone()
         jobs = [{"id": j["id"], "mode": j["mode"], "steps": json.loads(j["steps"])} for j in c.execute(
             """SELECT j.id, j.mode, j.steps FROM jobs j JOIN job_results r ON r.job_id=j.id
                WHERE r.machine_id=? AND r.status='pending' AND ?='linux' ORDER BY j.id LIMIT 3""", (m["id"], m["os"]))]
         want = c.execute("SELECT req, path FROM inspect WHERE machine_id=? AND req>done", (m["id"],)).fetchone()
     return {"lock": bool(g and g["lock"]), "strict": bool(g and g["strict"]),
             "inspect": {"id": want["req"], "path": want["path"]} if want else None,
-            "allow_hosts": hosts_for(g) if g else "", "notify": bool(g and g["notify"]), "applog": bool(g and g["applog"]), "poll": 5, "jobs": jobs}
+            "allow_hosts": hosts_for(g) if g else "", "notify": bool(g and g["notify"]), "applog": bool(g and g["applog"]), "weblog": bool(g and g["weblog"]), "poll": 5, "jobs": jobs}
 
 
 # ---- teacher API -------------------------------------------------------------------
@@ -642,7 +650,7 @@ def overview(after: int = 0, uid: int = Depends(teacher)):
             c.execute(sql.replace("ORDER BY e.id", "AND e.kind!='app' ORDER BY e.id DESC") + " LIMIT 100", (uid, 0)).fetchall()[::-1]   # first load: app lines must not push attempts out
         last = c.execute("SELECT COALESCE(MAX(e.id),0) n FROM events e JOIN machines m ON m.id=e.machine_id WHERE m.owner=?", (uid,)).fetchone()["n"]
     return {"now": now, "last_id": last, "agent_version": agent_version(), "events": [dict(r) for r in rows],
-            "groups": [{**g, "lock": bool(g["lock"]), "strict": bool(g["strict"]), "notify": bool(g["notify"]), "appstore": bool(g["appstore"]), "applog": bool(g["applog"]), "machines": by_group[g["name"]]} for g in groups]}
+            "groups": [{**g, "lock": bool(g["lock"]), "strict": bool(g["strict"]), "notify": bool(g["notify"]), "appstore": bool(g["appstore"]), "applog": bool(g["applog"]), "weblog": bool(g["weblog"]), "machines": by_group[g["name"]]} for g in groups]}
 
 
 class GroupIn(BaseModel):
@@ -651,6 +659,7 @@ class GroupIn(BaseModel):
     notify: Optional[bool] = None
     appstore: Optional[bool] = None
     applog: Optional[bool] = None
+    weblog: Optional[bool] = None
     allow_hosts: Optional[str] = None
 
 
@@ -681,6 +690,8 @@ def group_set(name: str, body: GroupIn, uid: int = Depends(teacher)):
             c.execute("UPDATE groups SET appstore=? WHERE name=? AND owner=?", (int(body.appstore), name, uid))
         if body.applog is not None:
             c.execute("UPDATE groups SET applog=? WHERE name=? AND owner=?", (int(body.applog), name, uid))
+        if body.weblog is not None:
+            c.execute("UPDATE groups SET weblog=? WHERE name=? AND owner=?", (int(body.weblog), name, uid))
         if body.notify is not None:
             c.execute("UPDATE groups SET notify=? WHERE name=? AND owner=?", (int(body.notify), name, uid))
         if allow is not None:

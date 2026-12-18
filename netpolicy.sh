@@ -74,7 +74,7 @@ AGENT_JSON=$HIDDEN/agent.json
 NAME_FILE=$HIDDEN/pcname                  # PC name shown in the panel, set with: sudo netpolicy name
 AGENT_OFFSETS=$HIDDEN/agent-offsets.json
 EVENTS=$HIDDEN/events.tsv                 # events of this script (epoch<TAB>kind<TAB>text)
-VERSION=2.7
+VERSION=2.8
 CHROME_DIRS="/etc/opt/chrome/policies/managed /etc/chromium/policies/managed /etc/chromium-browser/policies/managed"
 
 # Settings saved by "on", read again when the lock restarts (for example after a reboot)
@@ -1035,7 +1035,7 @@ write_agent() {
 Every few seconds: send state, logged-in users and new events to the panel, then
 make the lock match what the panel says. Panel unreachable = change nothing.
 """
-import glob, json, os, pathlib, re, subprocess, sys, time, urllib.error, urllib.request
+import glob, json, os, pathlib, re, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
 
 VERSION = "@VERSION@"
 HIDDEN = pathlib.Path(os.environ.get("NETPOLICY_HIDDEN", "/var/lib/.netpolicy"))
@@ -1044,7 +1044,7 @@ BIN = os.environ.get("NETPOLICY_BIN", "/usr/local/sbin/netpolicy")
 CONF, CFG, OFFSETS = HIDDEN / "config", HIDDEN / "agent.json", HIDDEN / "agent-offsets.json"
 FILES = [HIDDEN / "events.tsv", RUN / "events.tsv"]
 ALLOW_OK = re.compile(r"^[A-Za-z0-9. -]*$")
-KINDS = ("attempt", "tamper", "state", "info", "app")
+KINDS = ("attempt", "tamper", "state", "info", "app", "web")
 
 
 def call(cfg, path, payload, timeout=15):
@@ -1301,9 +1301,41 @@ def apply(cfg, want):
         notify_users(bool(want.get("lock")))
 
 
+def web_events(on):
+    """Domain names the PC looked up (systemd-resolved debug log), nothing else: no pages, no searches, no user names."""
+    global WEB_ON, WEB_SINCE
+    if not on:
+        if WEB_ON:
+            WEB_ON = False
+            subprocess.run(["resolvectl", "log-level", "info"], env=CMD_ENV, capture_output=True, timeout=20)
+        return []
+    now = int(time.time())
+    if not WEB_ON:
+        WEB_ON, WEB_SINCE = True, now
+        subprocess.run(["resolvectl", "log-level", "debug"], env=CMD_ENV, capture_output=True, timeout=20)
+        notice("This PC logs the web sites (domain names only) that are visited during exams. Entries are deleted after 14 days.", "Logging is on")
+        return []
+    r = subprocess.run(["journalctl", "-u", "systemd-resolved", "--since", "@%d" % WEB_SINCE, "-o", "cat", "--no-pager", "-q"],
+                       env=CMD_ENV, capture_output=True, text=True, timeout=30)
+    WEB_SINCE = now
+    panel = urllib.parse.urlparse(json.loads(CFG.read_text())["url"]).hostname or ""
+    out = []
+    for d in dict.fromkeys(m.lower() for m in WEB_RE.findall(r.stdout)):
+        if not DOMAIN_RE.match(d) or d == panel or d.endswith((".local", ".arpa", ".internal", ".lan")) or now - WEB_SEEN.get(d, 0) < 600:
+            continue
+        WEB_SEEN[d] = now
+        out.append({"t": now, "kind": "web", "text": "visited " + d})
+    for d in [d for d, t in WEB_SEEN.items() if now - t > 3600]:
+        del WEB_SEEN[d]
+    return out[:40]
+
+
 def notify_users(on):
+    notice("Exam mode is ON: internet is blocked." if on else "Exam mode is OFF: internet is open again.")
+
+
+def notice(msg, title="Exam mode"):
     """Fixed text, shown to each logged-in desktop user. The panel sends no text."""
-    msg = "Exam mode is ON: internet is blocked." if on else "Exam mode is OFF: internet is open again."
     for bus in glob.glob("/run/user/[0-9]*/bus"):
         uid = bus.split("/")[3]
         if int(uid) < 1000:
@@ -1311,7 +1343,7 @@ def notify_users(on):
         try:
             subprocess.run(["runuser", "-u", pwd.getpwuid(int(uid)).pw_name, "--", "env",
                             "DBUS_SESSION_BUS_ADDRESS=unix:path=" + bus, "notify-send", "-u", "critical",
-                            "-a", "Exam mode", "Exam mode", msg],
+                            "-a", title, title, msg],
                            env=CMD_ENV, capture_output=True, timeout=10)
         except Exception as e:   # no notify-send, user gone: the lock itself is already right
             print("notify failed: %s" % e, flush=True)
@@ -1327,6 +1359,10 @@ PRIVILEGED = {"root", "sudo", "adm", "admin", "wheel", "shadow", "disk", "docker
 CMD_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"}
 RESULTS = HIDDEN / "agent-results.json"
 APPLOG = False   # the group switch, learned from the panel
+WEBLOG = False
+WEB_ON, WEB_SINCE, WEB_SEEN = False, 0, {}
+WEB_RE = re.compile(r"Looking up RR for (\S+?)\.? IN (?:A|AAAA|HTTPS)\b")
+DOMAIN_RE = re.compile(r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}$")
 
 
 class StepError(Exception):
@@ -1635,13 +1671,17 @@ def load_results():
 
 def step(cfg):
     """One round: send, then apply. Returns the seconds to wait."""
-    global APPS, APPLOG, INSPECT_OUT
+    global APPS, APPLOG, WEBLOG, INSPECT_OUT
     try:
         offsets = load_offsets()
         events, new = read_new(offsets)
         pending = load_results()   # results the panel has not confirmed yet
         app_ev, snap = app_events(APPLOG)
-        events += app_ev
+        try:
+            events += app_ev + web_events(WEBLOG)
+        except Exception as e:   # no systemd-resolved: the poll must go on
+            events += app_ev
+            print("web log failed: %s" % e, flush=True)
         r = call(cfg, "/api/agent/poll", {"state": "on" if is_active() else "off", "users": users(),
                                           "version": VERSION, "events": events, "results": pending,
                                           "applied": applied(), "boot": boot_id(), "name": pc_name(), "inspect": INSPECT_OUT})
@@ -1652,6 +1692,7 @@ def step(cfg):
         if snap is not None:
             APPS = snap   # only after the panel got the lines
         APPLOG = bool(r.get("applog"))
+        WEBLOG = bool(r.get("weblog"))
         if r.get("token"):   # the panel found a cloned VM: this machine gets its own token (and name) now
             cfg["token"] = r["token"]
             save_cfg(cfg["url"], cfg["token"], cfg["group"])

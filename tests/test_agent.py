@@ -328,3 +328,18 @@ def test_software_steps(agent, monkeypatch):
         agent.run_step({"type": "pkg_install", "pkgs": ["-oAPT::x=1"]})
     n = len(calls)
     assert "skipped" in agent.run_step({"type": "apt_upgrade"}, undo=True) and len(calls) == n
+
+
+def test_web_log_domains_only(agent, monkeypatch):
+    out = ("Looking up RR for www.Example.com IN A.\nLooking up RR for example.com IN AAAA.\nLooking up RR for printer.local IN A.\n"
+           "Looking up RR for localhost IN A.\nLooking up RR for 1.0.0.127.in-addr.arpa IN PTR.\n")
+    notes = []
+    class R: returncode = 0; stdout = out; stderr = ""
+    monkeypatch.setattr(agent.subprocess, "run", lambda *a, **k: R())
+    monkeypatch.setattr(agent, "notice", lambda *a: notes.append(a))
+    agent.WEB_ON, agent.WEB_SEEN = False, {}
+    assert agent.web_events(True) == [] and len(notes) == 1          # first round: notice, nothing logged yet
+    ev = agent.web_events(True)
+    assert [e["text"] for e in ev] == ["visited www.example.com", "visited example.com"]
+    assert agent.web_events(True) == []                               # same domains are not repeated
+    assert agent.web_events(False) == [] and agent.WEB_ON is False

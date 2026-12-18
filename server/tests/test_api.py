@@ -127,12 +127,12 @@ def test_events_stored_and_counted(c):
 def test_toggle_settings_reach_agent(c):
     login(c)
     t = enroll(c)["token"]
-    assert poll(c, t).json() == {"lock": False, "strict": False, "allow_hosts": "", "notify": False, "applog": False, "inspect": None, "poll": 5, "jobs": []}
+    assert poll(c, t).json() == {"lock": False, "strict": False, "allow_hosts": "", "notify": False, "applog": False, "weblog": False, "inspect": None, "poll": 5, "jobs": []}
     c.post("/api/groups/313", json={"lock": True, "strict": True, "allow_hosts": "academy.lam.lu"}, headers=J)
     c.post("/api/groups/313", json={"notify": True}, headers=J)
     assert poll(c, t).json()["notify"] is True
     c.post("/api/groups/313", json={"notify": False}, headers=J)
-    assert poll(c, t).json() == {"lock": True, "strict": True, "allow_hosts": "academy.lam.lu", "notify": False, "applog": False, "inspect": None, "poll": 5, "jobs": []}
+    assert poll(c, t).json() == {"lock": True, "strict": True, "allow_hosts": "academy.lam.lu", "notify": False, "applog": False, "weblog": False, "inspect": None, "poll": 5, "jobs": []}
     c.post("/api/groups/all", json={"lock": False}, headers=J)
     assert poll(c, t).json()["lock"] is False
 
@@ -351,3 +351,21 @@ def test_software_steps_admin_only_and_checked(c):
     assert c.post("/api/login", json={"user": "t1", "password": "tt1-password"}).status_code == 200
     assert c.post("/api/setups", json={"name": "sw", "steps": good}, headers=J).status_code == 400
     assert c.post("/api/setups/validate", json={"name": "x", "steps": [{"type": "apt_upgrade"}]}, headers=J).json()["errors"]
+
+
+def test_web_log_switch_and_purge(c):
+    import app as A
+    login(c)
+    t = enroll(c)["token"]
+    assert poll(c, t).json()["weblog"] is False
+    assert c.post("/api/groups/313", json={"weblog": True}, headers=J).status_code == 200
+    assert poll(c, t).json()["weblog"] is True
+    old = time.time() - 15 * 86400
+    with A.db() as d:
+        d.execute("INSERT INTO events(machine_id, t, kind, text) VALUES(1, ?, 'web', 'visited old.example')", (old,))
+        d.execute("INSERT INTO events(machine_id, t, kind, text) VALUES(1, ?, 'attempt', 'keep')", (old,))
+    A._purged = 0
+    poll(c, t, events=[{"t": time.time(), "kind": "web", "text": "visited a.example"}])
+    with A.db() as d:
+        kinds = [(r["kind"], r["text"]) for r in d.execute("SELECT kind, text FROM events ORDER BY id")]
+    assert ("web", "visited old.example") not in kinds and ("attempt", "keep") in kinds and ("web", "visited a.example") in kinds
