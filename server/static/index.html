@@ -382,8 +382,9 @@
   .k-state { --k:var(--cyan) !important; }
   .k-info { --k:#a59dd0 !important; }
   .k-app { --k:#7fc7a4 !important; }
-  :is(#feed,#mLog) li.k-app { padding-block:.3rem; font-size:.82rem; }
-  :is(#feed,#mLog) li.k-app .tx { color:var(--muted); }
+  .k-web { --k:#8fb8e8 !important; }
+  :is(#feed,#mLog) li:is(.k-app,.k-web) { padding-block:.3rem; font-size:.82rem; }
+  :is(#feed,#mLog) li:is(.k-app,.k-web) .tx { color:var(--muted); }
   #feed li.k-tamper { background:#ff1f1f14; }
   #feed li.flash { animation:flash 1.6s ease-out; }
   @keyframes flash { 0%,20% { background:#ffd60a55; } 100% { background:transparent; } }
@@ -991,10 +992,11 @@
         <span class="fswitches">
           <label class="fswitch"><input type="checkbox" id="feedAll" role="switch"> Show all groups</label>
           <label class="fswitch" title="Programs students open and close (groups with App log on)"><input type="checkbox" id="feedApps" role="switch"> Apps</label>
+          <label class="fswitch" title="Domains the PCs look up (groups with Web log on)"><input type="checkbox" id="feedWeb" role="switch"> Web</label>
         </span>
       </div>
       <div class="legend" aria-hidden="true">
-        <span class="k-attempt">attempt</span><span class="k-tamper">tamper</span><span class="k-state">state</span><span class="k-info">info</span><span class="k-app">app</span>
+        <span class="k-attempt">attempt</span><span class="k-tamper">tamper</span><span class="k-state">state</span><span class="k-info">info</span><span class="k-app">app</span><span class="k-web">web</span>
       </div>
       <ul id="feed" aria-label="Events, newest first"></ul>
       <p class="feed-empty" id="feedEmpty">Nothing yet. Blocked attempts and lock changes appear here.</p>
@@ -1280,6 +1282,7 @@ let view = null;
 try { view = localStorage.getItem(VKEY); } catch (_) {}
 if (view !== "tiles" && view !== "list") view = null;     // decided on the first overview: List above 8 machines
 let feedApps = false;                 // app open/close lines stay hidden in the feed until "Apps" is on
+let feedWeb = false;                  // same for web (domain) lines until "Web" is on
 let tab = readHash(), fq = "", ff = "all", feedAll = false,shownIds = new Set(), sumKey = "", tabSeq = 0, byId = new Map();
 const sel = new Set(), tabEls = new Map();
 // the panel reports tamper since the lock went on; live feed events only make it show sooner
@@ -1531,7 +1534,9 @@ function buildCard(name) {
   abl.append(ab, "APP CENTER", el("small", null, "keep Ubuntu Software (snap store, apt) reachable"));
   const gll = el("label", "strict"), glb = el("input"); glb.type = "checkbox";
   gll.append(glb, "APP LOG", el("small", null, "log which programs students open and close"));
-  for (const l of [sl, nl, abl, gll]) { const d = l.querySelector("small"); d.className = "sr"; l.title = d.textContent; }   // description: tooltip + screen readers
+  const wll = el("label", "strict"), wlb = el("input"); wlb.type = "checkbox";
+  wll.append(wlb, "WEB LOG", el("small", null, "Logs the domains (no pages, no searches) the group's PCs look up, also when the group is not locked. Students see a notice. Entries are deleted after 14 days. Check with your DPO and the school rules before you switch it on."));
+  for (const l of [sl, nl, abl, gll, wll]) { const d = l.querySelector("small"); d.className = "sr"; l.title = d.textContent; }   // description: tooltip + screen readers
   const upd = el("button", "btn small upd", "Update agents"); upd.type = "button"; upd.hidden = true;
   const cc = el("button", "btn small", "Copy connect command"); cc.type = "button";
   cc.title = "Linux command that connects a computer to group " + name;
@@ -1561,7 +1566,7 @@ function buildCard(name) {
   empty.append(el("span", null, "No machines in this group."), del);
   root.append(head, opts, lh, list, empty);
 
-  const c = { root, name, count, lock, knob, lb, ls, cb, nb, ab, glb, upd, ai, al, hint, sy, lh, list, empty, sig: "", g: null, savedAt: 0, syncKey: "" };
+  const c = { root, name, count, lock, knob, lb, ls, cb, nb, ab, glb, wlb, upd, ai, al, hint, sy, lh, list, empty, sig: "", g: null, savedAt: 0, syncKey: "" };
   // a setting the machines enforce changed: show "waiting" until an overview that started after the save says otherwise
   const send = body => act(async () => { await api("POST", gpath(name), body); c.savedAt = Date.now(); if (c.g) renderSync(c, c.g); });
 
@@ -1575,6 +1580,7 @@ function buildCard(name) {
   ab.addEventListener("change", () => send({ appstore: ab.checked }));
   nb.addEventListener("change", () => act(() => api("POST", gpath(name), { notify: nb.checked })));
   glb.addEventListener("change", () => act(() => api("POST", gpath(name), { applog: glb.checked })));   // not part of "sync": like notify
+  wlb.addEventListener("change", () => act(() => api("POST", gpath(name), { weblog: wlb.checked })));
   let savedT = 0;
   const save = async () => {
     const v = ai.value.trim().replace(/\s+/g, " ");
@@ -1641,6 +1647,7 @@ function updateCard(c, g) {
   c.nb.checked = !!g.notify;
   c.ab.checked = !!g.appstore;
   c.glb.checked = !!g.applog;
+  c.wlb.checked = !!g.weblog;
   const allow = g.allow_hosts || "";
   if (document.activeElement !== c.ai && c.ai.value === (c.ai.dataset.saved ?? c.ai.value)) c.ai.value = allow;
   c.ai.dataset.saved = allow;
@@ -1735,7 +1742,7 @@ $("#newGroup").addEventListener("submit", e => {
 });
 
 /* ---------- feed ---------- */
-const TAG = { attempt: "ATTEMPT", tamper: "TAMPER", state: "STATE", info: "INFO", app: "APP" };
+const TAG = { attempt: "ATTEMPT", tamper: "TAMPER", state: "STATE", info: "INFO", app: "APP", web: "WEB" };
 const hhmm = t => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 function addEvents(evs) {
   if (!evs.length) return syncFeedMeta();
@@ -1752,8 +1759,10 @@ function addEvents(evs) {
     if (!first && kind === "attempt") { li.classList.add("flash"); newAttempts++; }
     feed.prepend(li);
   }
-  const apps = feed.querySelectorAll("li.k-app");      // newest first: app lines must not push attempts out
-  for (let i = 150; i < apps.length; i++) apps[i].remove();
+  for (const k of ["app", "web"]) {      // newest first: app and web lines must not push attempts out
+    const ls = feed.querySelectorAll("li.k-" + k);
+    for (let i = 150; i < ls.length; i++) ls[i].remove();
+  }
   while (feed.children.length > 300) feed.lastChild.remove();
   if (newAttempts) { alarmUntil = performance.now() + ALARM_MS; siren(); if (still) drawBots(0); }
   syncFeedMeta();
@@ -1766,19 +1775,20 @@ function syncFeedMeta() {             // the feed follows the tab and filters un
   const feed = $("#feed"), cur = curTab(), fil = filtering(), all = feed.children.length;
   let n = 0, inScope = 0;
   for (const li of feed.children) {
-    const g = feedAll || feedShows(li, cur, fil), v = g && (feedApps || !li.classList.contains("k-app"));
+    const g = feedAll || feedShows(li, cur, fil), v = g && (feedApps || !li.classList.contains("k-app")) && (feedWeb || !li.classList.contains("k-web"));
     if (li.hidden === v) li.hidden = !v; if (v) n++; if (g) inScope++;
   }
   const scope = feedAll || (!cur && !fil) ? "All groups" : (cur ? "Group " + cur : "All groups") + (fil ? ", filtered" : "");
   setText($("#feedScope"), scope);
   $("#feedEmpty").hidden = n > 0;
-  setText($("#feedEmpty"), inScope ? "Only app events so far. Switch on “Apps” to see " + (inScope === 1 ? "it." : "them.")
+  setText($("#feedEmpty"), inScope ? "Only app or web events so far. Switch on “Apps” or “Web” to see " + (inScope === 1 ? "it." : "them.")
     : all ? "No events for " + (fil ? "the machines shown" : "this group") + " yet. Switch on “Show all groups” to see the other " + all + "."
     : "Nothing yet. Blocked attempts and lock changes appear here.");
   setText($("#feedCount"), !all ? "" : n === all ? all + (all === 1 ? " event" : " events") : n + " of " + all + " events");
 }
 $("#feedAll").addEventListener("change", e => { feedAll = e.target.checked; syncFeedMeta(); });
 $("#feedApps").addEventListener("change", e => { feedApps = e.target.checked; syncFeedMeta(); });
+$("#feedWeb").addEventListener("change", e => { feedWeb = e.target.checked; syncFeedMeta(); });
 
 /* ---------- sound ---------- */
 const ALARM_MS = 12000;      // robot alarm and siren last this long; new attempts extend it
