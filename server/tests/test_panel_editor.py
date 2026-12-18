@@ -24,7 +24,7 @@ for (const arr of cases.arrays) {
   const loaded = JSON.parse(JSON.stringify(arr)).map(x => TYPES[x.type] ? mkStep(x.type, x) : x);
   const T = buildTree(loaded), seen = [];
   (function walk(n) { seen.push(...n.steps); for (const k of n.kids.values()) walk(k); })(T.root);
-  seen.push(...T.users, ...T.groups, ...T.removes, ...T.finish, ...T.other);
+  seen.push(...T.users, ...T.groups, ...T.removes, ...T.finish, ...T.software, ...T.other);
   const exported = loaded.map(clean);
   // rename every top folder there and back: must give the same steps
   const before = JSON.stringify(exported);
@@ -33,7 +33,7 @@ for (const arr of cases.arrays) {
   }
   // a step the editor adds keeps a sorted setup sorted
   const sorted = sortSteps(exported);
-  const insertOk = ["delete", "user_del", "group", "user", "dir", "file", "logout", "reboot"].every(t => {
+  const insertOk = ["delete", "user_del", "apt_update", "apt_upgrade", "pkg_remove", "pkg_install", "group", "user", "dir", "file", "logout", "reboot"].every(t => {
     const a = sorted.slice(); a.splice(insertIndex(a, t), 0, { type: t });
     return a.every((s, j) => !j || RANK[a[j - 1].type] <= RANK[s.type]);
   });
@@ -48,7 +48,8 @@ PATHS = ["/exam/files", "/exam", "/exam/", "/exam//a", "/exam/./a", "/exam/../et
 
 
 def rand_step(r):
-    t = r.choice(["dir", "file", "delete", "group", "group_del", "user", "user_del", "logout", "reboot", "nope"])
+    t = r.choice(["dir", "file", "delete", "group", "group_del", "user", "user_del", "logout", "reboot",
+                  "apt_update", "apt_upgrade", "pkg_install", "pkg_remove", "nope"])
     s = {"type": t}
     if t in ("dir", "file", "delete"):
         s["path"] = r.choice(PATHS + [None, 5])
@@ -67,14 +68,20 @@ def rand_step(r):
             s["groups"] = r.choice([[], ["students"], ["sudo"], ["Bad"], "students", ["a"] * 21, None])
     if t == "user_del" and r.random() < .5:
         s["remove_home"] = r.choice([True, False, 0])
-    if t in ("logout", "reboot") and r.random() < .3:
+    if t in ("pkg_install", "pkg_remove"):
+        if r.random() < .8:
+            s["via"] = r.choice(["apt", "snap", "", None, "brew", 5, [], "APT"])
+        if r.random() < .9:
+            s["pkgs"] = r.choice([["vlc"], ["vlc", "gimp"], ["g++", "libc6:i386", "python3.12"], [], ["VLC"], ["a"] * 20, ["a"] * 21,
+                                  "vlc", ["-x"], ["vlc gimp"], [5], None, ["a" * 64], ["a" * 65], ["vlc\n"]])
+    if t in ("logout", "reboot", "apt_update", "apt_upgrade") and r.random() < .3:
         s[r.choice(["path", "name", "x"])] = r.choice(["/exam/a", "students", 1])   # extra fields are dropped
     return s
 
 
 def py_err(st):
     try:
-        panel.validate_step(st)
+        panel.validate_step(st, True)   # admin: the browser does not check who may change software
     except ValueError as e:
         return str(e)
     return None
@@ -91,7 +98,7 @@ def valid_array(r):
 
 def server_view(steps):
     try:
-        return panel.validate_steps(steps)
+        return panel.validate_steps(steps, True)
     except panel.HTTPException as e:      # e.g. "setup too large": both sides must fail the same way
         return e.detail
 

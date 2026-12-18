@@ -486,6 +486,9 @@
   .who { align-self:center; font-family:var(--mono); font-size:.87rem; color:var(--muted); padding:0 .2rem; overflow-wrap:anywhere; }
   .who b { color:var(--ink); }
   dialog.wide { width:min(600px,calc(100% - 1.5rem)); }
+  dialog.ask p { margin:0; line-height:1.45; }
+  dialog .d-warn { color:#ff9a9a; font-weight:700; }
+  dialog .d-btns { display:flex; gap:.5rem; justify-content:flex-end; }
   .t-note { margin:0; color:var(--muted); font-size:.88rem; }
   .t-msg { margin:0; min-height:1.3em; font-size:.88rem; font-weight:600; color:var(--yellow); }
   #tList { list-style:none; margin:0; padding:0; display:grid; gap:.4rem; max-height:45vh; overflow:auto; }
@@ -615,6 +618,7 @@
   .ex-sh h4 { margin:0 auto 0 0; font-size:.72rem; letter-spacing:.1em; text-transform:uppercase; color:var(--muted); }
   .s-rm h4 { color:#ff9a9a; }
   .s-fin h4 { color:var(--cyan); }
+  .s-sw h4 { color:var(--green); }
   .s-bad h4 { color:#ffb3c1; }
   .mini { min-height:28px; padding:0 .5rem; border-radius:6px; border:1px solid var(--line2); background:var(--panel2); font-size:.78rem; font-weight:700; cursor:pointer; white-space:nowrap; }
   .mini:disabled { opacity:.45; cursor:not-allowed; }
@@ -655,6 +659,7 @@
   .ico.grp { width:16px; height:13px; background:radial-gradient(circle at 30% 30%,var(--green) 0 18%,transparent 20%),radial-gradient(circle at 70% 30%,#8ff0c6 0 18%,transparent 20%),radial-gradient(ellipse at 30% 115%,var(--green) 0 38%,transparent 40%),radial-gradient(ellipse at 70% 115%,#8ff0c6 0 38%,transparent 40%); }
   .ico.fin { width:12px; height:12px; border:2px solid var(--cyan); border-top-color:transparent; border-radius:50%; box-sizing:border-box; }
   .ico.rm { width:12px; height:12px; background:linear-gradient(45deg,transparent 42%,#ff6b6b 42% 58%,transparent 58%),linear-gradient(-45deg,transparent 42%,#ff6b6b 42% 58%,transparent 58%); }
+  .ico.pkg { width:12px; height:12px; border:2px solid var(--green); border-radius:2px; box-sizing:border-box; background:linear-gradient(var(--green),var(--green)) 50% 0/2px 45% no-repeat; }
   .ico.big { transform:scale(1.6); transform-origin:left center; margin-right:.5rem; }
 
   .ex-pane { padding:1rem 1.1rem; display:grid; gap:.75rem; align-content:start; min-width:0; }
@@ -1163,7 +1168,7 @@ function startApp() {
   $("#feed").removeAttribute("aria-live");
   tabEls.clear(); $("#tabs").replaceChildren(); $("#sum").replaceChildren(); sumKey = "";
   sel.clear(); tamperT.clear(); byId = new Map(); tab = readHash(); syncView();
-  api("GET", "/api/me").then(m => { $("#who").textContent = m.name; $("#openTeachers").hidden = !m.admin; }).catch(() => {});
+  api("GET", "/api/me").then(m => { $("#who").textContent = m.name; $("#openTeachers").hidden = !m.admin; setAdmin(!!m.admin); }).catch(() => {});
   poll();
 }
 
@@ -2135,6 +2140,8 @@ async function insRun(steps, what) {   // null = sent; else the message to show
   const m = current;
   if (!m) return "";
   if (INS.job && INS.job.st === "pending") return "Wait until " + INS.job.what + " has finished.";
+  const g = data && data.groups.find(x => x.name === m.grp);
+  if (steps.some(s => s.type === "apt_upgrade") && !(await askUpgrade(1, !!(g && g.lock)))) return "";
   try {
     const { job } = await api("POST", "/api/machines/" + m.id + "/steps", { steps });
     if (!current || current.id !== m.id) return null;
@@ -2288,7 +2295,8 @@ const suPanel = $("#setups");
 // Same rules as validate_step in app.py; these are hints, the server decides.
 const ROOTS = ["/home", "/srv", "/opt", "/mnt", "/media", "/tmp", "/exam", "/data"];
 const S_PATH = /^\/[A-Za-z0-9 _.@+\/-]{1,300}$/, S_NAME = /^[a-z_][a-z0-9_-]{0,31}$/, S_MODE = /^[0-7]{3,4}$/;
-const SEG_RE = /^[A-Za-z0-9 _.@+-]{1,255}$/;
+const SEG_RE = /^[A-Za-z0-9 _.@+-]{1,255}$/, S_PKG = /^[a-z0-9][a-z0-9+.:-]{0,63}$/;
+const SOFT = ["apt_update", "apt_upgrade", "pkg_install", "pkg_remove"];   // root software changes: the server allows them for the admin only
 const PRIVILEGED = ["root", "sudo", "adm", "admin", "wheel", "shadow", "disk", "docker", "lxd", "staff", "video0"];
 const MAX_STEPS = 100, MAX_CONTENT = 65536;
 const isNorm = v => v.split("/").slice(1).every(s => s && s !== "." && s !== "..");   // posixpath.normpath(v) == v
@@ -2330,6 +2338,11 @@ function stepErr(st) {
     if (gs.some(g => PRIVILEGED.includes(g))) return "privileged group (sudo, adm, ...) is not allowed";
   } else if (t === "user_del") return nameErr(st.name);
   else if (t === "logout" || t === "reboot") return null;   // no fields: the agent runs them after all other steps
+  else if (t === "pkg_install" || t === "pkg_remove") {    // admin check is server-only
+    const via = or(st.via, "apt"), pk = st.pkgs;
+    if (!["apt", "snap"].includes(via) || !Array.isArray(pk) || pk.length < 1 || pk.length > 20 || !pk.every(x => typeof x === "string" && S_PKG.test(x)))
+      return "via apt or snap, 1 to 20 package names (a-z 0-9 + . : -)";
+  } else if (t === "apt_update" || t === "apt_upgrade") return null;
   else return "unknown step type";
   return null;
 }
@@ -2345,6 +2358,7 @@ const CHECKS = {   // field hints: fn(value, step type) -> message or null
   name: (v, t) => nameErr(v) ? "Lowercase letters, digits, _ and -; starts with a letter or _." : (t === "group" || t === "group_del") && PRIVILEGED.includes(v) ? PRIV_MSG : null,
   names: v => v.some(nameErr) ? "Each name: lowercase letters, digits, _ and -; starts with a letter or _." : v.some(g => PRIVILEGED.includes(g)) ? PRIV_MSG : null,
   mode: v => S_MODE.test(v) ? null : "3 or 4 digits from 0 to 7, e.g. 755.",
+  pkgs: v => v.length > 20 ? "At most 20 apps per step." : v.some(p => !S_PKG.test(p)) ? "Each name: lowercase letters, digits and + . : -; starts with a letter or digit; at most 64 characters." : null,
 };
 const F = {
   path: { label: "Path", ph: "/exam/files", check: "path", wide: true },
@@ -2356,6 +2370,8 @@ const F = {
   password: { label: "Password (optional, stored in this panel)", ph: "empty = no password", opt: true },
   groups: { label: "Groups (comma-separated)", ph: "students, exam", check: "names", list: true, opt: true, wide: true },
   remove_home: { label: "Also delete the home folder", box: true },
+  pkgs: { label: "Apps (package names, space or comma separated)", ph: "vlc gimp", check: "pkgs", list: true, sep: /[\s,]+/, wide: true },
+  via: { label: "Install with", opts: ["apt", "snap"] },
 };
 const TYPES = {
   dir: { label: "Create folder", add: "+ Folder", fields: ["path", "owner", "group", "mode"], def: { mode: "755" } },
@@ -2367,6 +2383,10 @@ const TYPES = {
   user_del: { label: "Delete user", add: "Delete user", fields: ["name", "remove_home"], del: true, def: { remove_home: true } },
   logout: { label: "Log out users", add: "+ Log out", fields: [] },
   reboot: { label: "Restart VMs", add: "+ Restart", fields: [] },
+  apt_update: { label: "Update package lists", add: "+ Update lists", fields: [] },
+  apt_upgrade: { label: "Upgrade all packages", add: "+ Upgrade all", fields: [] },
+  pkg_install: { label: "Install apps", add: "+ Install apps", fields: ["pkgs", "via"], def: { via: "apt" } },
+  pkg_remove: { label: "Remove apps", add: "Remove apps", fields: ["pkgs", "via"], del: true, def: { via: "apt" } },
 };
 const FINISH = ["logout", "reboot"];
 const TEMPLATES = [
@@ -2393,14 +2413,14 @@ const TEMPLATES = [
     { type: "reboot" },
   ] },
 ];
-const splitList = v => v.split(",").map(x => x.trim()).filter(Boolean);
+const splitList = (v, sep = ",") => v.split(sep).map(x => x.trim()).filter(Boolean);
 
 function mkStep(type, from = {}, swap = false) {     // swap: type changed, keep path/name but not mode
   const T = TYPES[type], s = { type };
   for (const f of T.fields) {
     let v = from[f];
     if (v == null || (swap && f === "mode") || (!F[f].box && typeof v !== "string" && falsy(v))) v = T.def && f in T.def ? T.def[f] : F[f].list ? [] : F[f].box ? false : "";
-    if (F[f].list && !Array.isArray(v)) v = splitList(String(v));
+    if (F[f].list && !Array.isArray(v)) v = splitList(String(v), F[f].sep);
     else if (F[f].box) v = !!v;
     else if (!F[f].list && typeof v !== "string") v = String(v);   // keeps the text inputs safe; the server still sees bad values
     s[f] = v;
@@ -2421,12 +2441,13 @@ function clean(s) {
 
 // Explorer = a view of the flat steps array, never a second copy: every step stays where it is, so
 // export(import(x)) keeps order, repeats and removals. Only steps the editor adds follow the standard order.
-const RANK = { delete: 0, user_del: 0, group_del: 0, group: 1, user: 2, dir: 3, file: 4, logout: 5, reboot: 6 };   // removals first; the agent runs logout/reboot last anyway
+const RANK = { delete: 0, user_del: 0, group_del: 0, apt_update: 1, apt_upgrade: 2, pkg_remove: 3, pkg_install: 4,
+  group: 5, user: 6, dir: 7, file: 8, logout: 9, reboot: 10 };   // removals first, apps before the files that may configure them; the agent runs logout/reboot last anyway
 const REMOVES = ["delete", "user_del", "group_del"];
 const treeable = p => typeof p === "string" && isNorm(p) && ROOTS.some(r => p.startsWith(r + "/"));
 function buildTree(steps) {
   const root = { name: "", path: "", kids: new Map(), steps: [] };
-  const out = { root, users: [], groups: [], removes: [], finish: [], other: [] };
+  const out = { root, users: [], groups: [], removes: [], finish: [], software: [], other: [] };
   const node = path => {
     let n = root;
     for (const seg of path.split("/").slice(1)) {
@@ -2443,13 +2464,14 @@ function buildTree(steps) {
     else if (t === "group") out.groups.push(i);
     else if (REMOVES.includes(t)) out.removes.push(i);
     else if (FINISH.includes(t)) out.finish.push(i);
-    else out.other.push(i);                        // bad path or unknown type: listed under "Needs fixing"
+    else if (SOFT.includes(t)) out.software.push(i);
+    else out.other.push(i);                       // bad path or unknown type: listed under "Needs fixing"
   });
   return out;
 }
 function insertIndex(steps, type) {                 // after the last step of the same or an earlier kind
   let j = -1;
-  steps.forEach((s, i) => { if ((RANK[s && s.type] ?? 9) <= RANK[type]) j = i; });
+  steps.forEach((s, i) => { if ((RANK[s && s.type] ?? 99) <= RANK[type]) j = i; });
   return j + 1;
 }
 const under = (p, base) => typeof p === "string" && (p === base || p.startsWith(base + "/"));
@@ -2461,7 +2483,7 @@ function movePath(steps, from, to) {               // rename/move a folder or fi
   return n;
 }
 const dropPath = (steps, path) => steps.filter(s => !(fsStep(s) && under(s.path, path)));
-const sortSteps = steps => steps.slice().sort((a, b) => (RANK[a && a.type] ?? 9) - (RANK[b && b.type] ?? 9));
+const sortSteps = steps => steps.slice().sort((a, b) => (RANK[a && a.type] ?? 99) - (RANK[b && b.type] ?? 99));
 function freeName(taken, base, ext = "") {
   for (let i = 1; ; i++) { const n = base + (i > 1 ? "-" + i : "") + ext; if (!taken(n)) return n; }
 }
@@ -2497,6 +2519,12 @@ const lastLine = log => String(log || "").split("\n").map(s => s.trim()).filter(
 /* pure:end */
 
 const SU = { id: null, name: "", steps: [], dirty: false, list: [], view: "tree", sel: null, open: new Set(ROOTS), err: null };
+let ADMIN = false;                    // from /api/me; only hides the software steps, the server enforces it
+function setAdmin(a) {
+  ADMIN = a;
+  document.querySelectorAll("#suAdd [data-sw]").forEach(b => { b.hidden = !a; });
+  renderEditor();
+}
 const when = v => { const d = new Date(typeof v === "number" ? (v < 1e12 ? v * 1000 : v) : v); return isNaN(d) ? String(v) : d.toLocaleString([], { dateStyle: "short", timeStyle: "short" }); };
 let uidN = 0; const uid = () => "su" + (++uidN);
 
@@ -2516,6 +2544,10 @@ function summary(s) {
     case "user_del": return "Delete user " + q(s.name) + (s.remove_home ? " and their home folder" : ", keep the home folder");
     case "logout": return "Log out all users after the other steps";
     case "reboot": return "Restart the VMs after the other steps";
+    case "apt_update": return "Update the package lists (apt update)";
+    case "apt_upgrade": return "Upgrade all packages (apt upgrade); can take minutes";
+    case "pkg_install": case "pkg_remove":
+      return (s.type === "pkg_install" ? "Install " : "Remove ") + (s.pkgs.length ? s.pkgs.join(", ") : "…") + " (" + (s.via || "apt") + ")";
     default: return "Unknown step type " + s.type;
   }
 }
@@ -2527,13 +2559,20 @@ function buildField(s, f, changed) {
     cb.addEventListener("change", () => { s[f] = cb.checked; changed(); });
     l.append(cb, d.label); return l;
   }
+  if (d.opts) {
+    const l = el("label", "field"), sel = el("select", "input");
+    for (const v of d.opts.includes(s[f]) ? d.opts : [s[f], ...d.opts]) { const o = el("option", null, v || "(empty)"); o.value = v; sel.append(o); }   // keep an imported odd value visible
+    sel.value = s[f];
+    sel.addEventListener("change", () => { s[f] = sel.value; changed(); });
+    l.append(el("span", null, d.label), sel); return l;
+  }
   const l = el("label", "field" + (d.wide ? " wide" : ""));
   const label = f === "name" ? (s.type.startsWith("user") ? "User name" : "Group name") : d.label;
   const inp = el(d.area ? "textarea" : "input", "input");
   if (!d.area) { inp.type = "text"; inp.autocomplete = "off"; }
   inp.spellcheck = false;
   inp.placeholder = (TYPES[s.type].def || {})[f] || d.ph || "";
-  inp.value = d.list ? s[f].join(", ") : s[f];
+  inp.value = d.list ? s[f].join(d.sep ? " " : ", ") : s[f];
   const hint = el("span", "f-hint"); hint.id = uid(); hint.hidden = true;
   const check = () => {
     const c = CHECKS[d.check], v = d.list ? s[f] : d.check === "path" ? s[f] : s[f].trim();
@@ -2541,7 +2580,7 @@ function buildField(s, f, changed) {
     inp.setAttribute("aria-invalid", String(bad)); hint.hidden = !bad; hint.textContent = msg || "";
     if (bad) inp.setAttribute("aria-describedby", hint.id); else inp.removeAttribute("aria-describedby");
   };
-  inp.addEventListener("input", () => { s[f] = d.list ? splitList(inp.value) : inp.value; check(); changed(); });
+  inp.addEventListener("input", () => { s[f] = d.list ? splitList(inp.value, d.sep) : inp.value; check(); changed(); });
   check();
   l.append(el("span", null, label), inp, hint); return l;
 }
@@ -2552,7 +2591,7 @@ function buildStep(s, i) {
   const head = el("div", "step-h");
   const num = el("span", "step-n", String(n)); num.setAttribute("aria-hidden", "true");
   const sel = el("select", "input step-type"); sel.setAttribute("aria-label", "Step " + n + ": type");
-  for (const k in TYPES) { const o = el("option", null, TYPES[k].label); o.value = k; sel.append(o); }
+  for (const k in TYPES) if (ADMIN || !SOFT.includes(k) || k === s.type) { const o = el("option", null, TYPES[k].label); o.value = k; sel.append(o); }
   if (!T) { const o = el("option", null, "Unknown: " + s.type); o.value = s.type; sel.prepend(o); }
   sel.value = s.type;
   const tools = el("div", "step-tools");
@@ -2605,6 +2644,7 @@ $("#suSteps").addEventListener("change", e => {
 for (const k in TYPES) {
   const b = el("button", "btn small" + (TYPES[k].del ? " del" : ""), TYPES[k].add); b.type = "button";
   b.title = TYPES[k].label;
+  if (SOFT.includes(k)) { b.dataset.sw = ""; b.hidden = !ADMIN; }
   b.addEventListener("click", () => {
     SU.steps.push(mkStep(k)); markDirty(); renderSteps();
     const li = stepLi(SU.steps.length - 1);
@@ -2619,7 +2659,8 @@ const exNav = $("#exNav"), exPane = $("#exPane");
 const idxOf = s => SU.steps.indexOf(s);
 const baseName = p => p.slice(p.lastIndexOf("/") + 1);
 const dirOf = p => p.slice(0, p.lastIndexOf("/"));
-const KIND = { dir: "Folder", file: "File", group: "Group", user: "User", delete: "Delete on the VMs", user_del: "Delete user", group_del: "Delete group", logout: "Log out users", reboot: "Restart VMs" };
+const KIND = { dir: "Folder", file: "File", group: "Group", user: "User", delete: "Delete on the VMs", user_del: "Delete user", group_del: "Delete group", logout: "Log out users", reboot: "Restart VMs",
+  apt_update: "Update package lists", apt_upgrade: "Upgrade all packages", pkg_install: "Install apps", pkg_remove: "Remove apps" };
 const say = t => { $("#suLive").textContent = t; };
 const ico = cls => { const i = el("span", "ico " + cls); i.setAttribute("aria-hidden", "true"); return i; };
 const own = s => { const o = s.owner.trim() || "root"; return o + ":" + (s.group.trim() || o) + " " + (s.mode.trim() || (s.type === "dir" ? "755" : "644")); };
@@ -2683,7 +2724,7 @@ function exSection(title, cls, adds, list, emptyText) {
   const sec = el("section", "ex-sec " + cls), head = el("div", "ex-sh"), h = el("h4", null, title);
   h.id = uid(); head.append(h);
   for (const [type, label, aria] of adds) {
-    const b = el("button", "mini" + (REMOVES.includes(type) ? " rm" : ""), label); b.type = "button"; b.dataset.add = type; b.dataset.key = "a" + type;
+    const b = el("button", "mini" + (TYPES[type].del ? " rm" : ""), label); b.type = "button"; b.dataset.add = type; b.dataset.key = "a" + type;
     b.setAttribute("aria-label", aria); head.append(b);
   }
   list.setAttribute("aria-labelledby", h.id);
@@ -2714,11 +2755,16 @@ function renderTree() {
     exSection("Remove · runs first", "s-rm", [["delete", "+ Path", "Add: delete a file or folder on the VMs"], ["user_del", "+ User", "Add: delete a user on the VMs"],
       ["group_del", "+ Group", "Add: delete a group on the VMs"]], stepList(T.removes, s => s.type === "delete" ? q(s.path) : q(s.name), () => "rm",
       s => ({ delete: "path", user_del: s.remove_home ? "user + home" : "user", group_del: "group" })[s.type]), "Nothing is deleted on the VMs."),
-    exSection("Finish · runs last", "s-fin", [["logout", "+ Log out", "Add: log out all users after the other steps"], ["reboot", "+ Restart", "Add: restart the VMs after the other steps"]],
-      stepList(T.finish, s => KIND[s.type], () => "fin", s => s.type === "reboot" ? "ends every session" : "ssh stays"), "The VMs keep running, users stay logged in."),
   ];
+  if (ADMIN || T.software.length) secs.push(exSection("Software · admin only", "s-sw", ADMIN ? [["apt_update", "+ Update", "Add: update the package lists"],
+      ["apt_upgrade", "+ Upgrade", "Add: upgrade all packages"], ["pkg_install", "+ Install", "Add: install apps"], ["pkg_remove", "+ Remove", "Add: remove apps"]] : [],
+    stepList(T.software, s => s.type.startsWith("pkg") ? (s.pkgs.length ? s.pkgs.join(", ") : "(no apps)") : KIND[s.type], s => s.type === "pkg_remove" ? "rm" : "pkg",
+      s => ({ apt_update: "apt update", apt_upgrade: "takes minutes", pkg_install: "install · " + s.via, pkg_remove: "remove · " + s.via })[s.type]), "No apps are installed or removed."));
+  const fin = exSection("Finish · runs last", "s-fin", [["logout", "+ Log out", "Add: log out all users after the other steps"], ["reboot", "+ Restart", "Add: restart the VMs after the other steps"]],
+    stepList(T.finish, s => KIND[s.type], () => "fin", s => s.type === "reboot" ? "ends every session" : "ssh stays"), "The VMs keep running, users stay logged in.");
+  secs.push(fin);
   for (const t of FINISH) {           // one of each is enough: the agent runs it once at the end
-    const b = secs[4].querySelector('[data-add="' + t + '"]');
+    const b = fin.querySelector('[data-add="' + t + '"]');
     if (T.finish.some(i => SU.steps[i].type === t)) { b.disabled = true; b.title = KIND[t] + " is already in this setup"; }
   }
   if (T.other.length) secs.push(exSection("Needs fixing", "s-bad", [], stepList(T.other,
@@ -2792,7 +2838,7 @@ function renderPane(focusSel) {
   } else {
     const s = sel.step, i = idxOf(s), T = TYPES[s.type], fs = fsStep(s) && treeable(s.path);
     const title = fs ? s.path + (s.type === "dir" ? "/" : "") : s.type === "delete" ? s.path || "Delete a path" : s.name || KIND[s.type] || "Step";
-    parts.push(paneHead(fs ? (s.type === "dir" ? "dir" : "file") : s.type === "user" ? "user" : s.type === "group" ? "grp" : FINISH.includes(s.type) ? "fin" : "rm", title,
+    parts.push(paneHead(fs ? (s.type === "dir" ? "dir" : "file") : s.type === "user" ? "user" : s.type === "group" ? "grp" : FINISH.includes(s.type) ? "fin" : SOFT.includes(s.type) && s.type !== "pkg_remove" ? "pkg" : "rm", title,
       "Step " + (i + 1) + " of " + SU.steps.length + " · " + (KIND[s.type] || "unknown type " + s.type)));
     const sum = el("p", "step-sum", summary(s)), err = el("p", "step-err"); err.setAttribute("role", "status");
     const showErr = () => { const e = SU.err && SU.err.step === s ? SU.err.msg : stepErr(clean(s)); err.textContent = e ? "Not valid yet: " + e : ""; err.hidden = !e; };
@@ -2800,7 +2846,7 @@ function renderPane(focusSel) {
     parts.push(sum);
     if (fs) parts.push(locFields(s.path, s.type === "dir"));
     const fl = el("div", "pn-f");
-    for (const f of T ? T.fields : []) if (!(fs && f === "path")) { const fe = buildField(s, f, changed); fe.querySelector("input, textarea").dataset.f = f; fl.append(fe); }
+    for (const f of T ? T.fields : []) if (!(fs && f === "path")) { const fe = buildField(s, f, changed); fe.querySelector("input, textarea, select").dataset.f = f; fl.append(fe); }
     if (s.type === "group") {          // renaming a group renames it in the users too: useradd -G fails on a missing group
       const inp = fl.querySelector('[data-f="name"]');
       inp.addEventListener("focus", () => { inp.dataset.was = s.name.trim(); });
@@ -2834,6 +2880,10 @@ function renderPane(focusSel) {
       "students lose unsaved work and log in again. SSH sessions stay. Reset does nothing for this step."));
     if (s.type === "reboot") parts.push(el("p", "pn-note", "Runs after every other step, wherever it sits in the list. Restarts every VM in the group: " +
       "this ends every session, students lose unsaved work, and the VMs are offline for a minute. Reset does nothing for this step."));
+    if (SOFT.includes(s.type)) parts.push(el("p", "pn-note", "Runs as root in list order with the other steps; Linux VMs with agent 2.7 or newer only. " +
+      (s.type === "apt_upgrade" ? "Can take minutes, and the VMs show offline meanwhile. " : "") +
+      "A locked group needs the Ubuntu mirrors" + (s.type.startsWith("pkg") ? " (or the Snap Store, for snap)" : "") + " in its allowed sites. " +
+      (s.type.startsWith("pkg") ? "Reset does the opposite: it removes what Install added and installs what Remove took away." : "Reset skips this step.")));
     if (!T) parts.push(el("p", "pn-note", "Unknown step type. Fix it in the JSON tab or remove it."));
     parts.push(err); showErr();
     if (s.type === "dir" && fs) tools.append(toolBtn("+ Folder inside", () => addItem("dir", s.path)), toolBtn("+ File inside", () => addItem("file", s.path)));
@@ -2943,7 +2993,7 @@ document.querySelectorAll("[data-view]").forEach(b => b.addEventListener("click"
 $("#suSort").addEventListener("click", () => {
   const s = sortSteps(SU.steps);
   if (s.every((x, i) => x === SU.steps[i])) return say("Already in standard order.");
-  SU.steps = s; markDirty(); renderSteps(); say("Steps sorted: removals, groups, users, folders, files, log out, restart.");
+  SU.steps = s; markDirty(); renderSteps(); say("Steps sorted: removals, software, groups, users, folders, files, log out, restart.");
 });
 
 /* JSON: export, import, format for Claude */
@@ -3130,6 +3180,22 @@ function syncRunGroups() {
   }));
   sel.value = gs.some(([n, c]) => n === prev && c) ? prev : "";
 }
+function askUpgrade(n, locked) {      // like confirm(), but confirm() cannot name its button "Upgrade"
+  return new Promise(done => {
+    const d = el("dialog", "ask"), box = el("div", "d-in"), h = el("h2", null, "Upgrade all packages?"), btns = el("div", "d-btns");
+    const go = el("button", "btn small danger", "Upgrade"), no = el("button", "btn small", "Cancel");
+    go.type = no.type = "button"; h.id = uid(); d.setAttribute("aria-labelledby", h.id);
+    box.append(h, el("p", null, "This upgrades all packages on " + n + (n === 1 ? " machine" : " machines") + ". It can take minutes, the machines show offline meanwhile, " +
+      "and a locked group needs the Ubuntu mirrors in its allowed sites."));
+    if (locked) box.append(el("p", "d-warn", "This group is locked right now."));
+    btns.append(no, go); box.append(btns); d.append(el("div", "stripe"), box);
+    let ok = false;
+    go.addEventListener("click", () => { ok = true; d.close(); });
+    no.addEventListener("click", () => d.close());
+    d.addEventListener("close", () => { d.remove(); done(ok); });
+    document.body.append(d); d.showModal(); no.focus();
+  });
+}
 async function runSetup(mode, btn) {
   const g = $("#suGroup").value, msg = $("#suRunMsg"), say = (cls, t) => { msg.className = cls; msg.textContent = t; };
   say("", "");
@@ -3142,6 +3208,9 @@ async function runSetup(mode, btn) {
   if (mode === "apply" && fin.length && !confirm('Apply "' + name + '" on group ' + g + '?\n\n' +
       (fin.includes("reboot") ? "This restarts every VM in the group " + g + " after the other steps. Every session ends, students lose unsaved work, and the VMs are offline for a minute."
         : "This logs every user out of the desktop on every VM in the group " + g + " after the other steps. Students lose unsaved work (SSH sessions stay)."))) return;
+  const grp = data && data.groups.find(x => x.name === g);
+  if (mode === "apply" && SU.steps.some(s => s && s.type === "apt_upgrade") &&
+      !(await askUpgrade(grp ? grp.machines.filter(m => m.os === "linux").length : 0, !!(grp && grp.lock)))) return;
   btn.disabled = true;
   try {
     if ((SU.dirty || SU.id == null) && !(await saveSetup())) return say("bad", "Not started: the setup could not be saved (see the error above).");

@@ -307,3 +307,24 @@ def test_admin_account_is_not_deleted_from_the_panel(work):
     r = a.run_job(job([{"type": "user_del", "name": "boss"}]))
     assert not r["ok"] and "admin account" in r["log"] and not calls
     assert a.run_job(job([{"type": "user_del", "name": "pupil"}]))["ok"] and calls == [("userdel", "-r", "pupil")]
+
+
+def test_software_steps(agent, monkeypatch):
+    calls = []
+    def fake_run(cmd, **kw):
+        calls.append(list(cmd))
+        class R: returncode = 0; stdout = "Remv python3 [1]\n" if "-s" in cmd and "evil" in cmd else "Remv vlc [1]\n"; stderr = ""
+        return R()
+    monkeypatch.setattr(agent.subprocess, "run", fake_run)
+    assert "upgraded" in agent.run_step({"type": "apt_upgrade"})
+    assert [c[1:] and c[0] for c in calls] == ["apt-get", "apt-get"] and "upgrade" in calls[-1]
+    assert agent.run_step({"type": "pkg_install", "pkgs": ["vlc"]}) == "installed vlc"
+    assert agent.run_step({"type": "pkg_remove", "pkgs": ["vlc"]}) == "removed vlc"
+    with pytest.raises(agent.StepError):
+        agent.run_step({"type": "pkg_remove", "pkgs": ["sudo"]})        # protected
+    with pytest.raises(agent.StepError):
+        agent.run_step({"type": "pkg_remove", "pkgs": ["evil"]})        # would drag python3 along
+    with pytest.raises(agent.StepError):
+        agent.run_step({"type": "pkg_install", "pkgs": ["-oAPT::x=1"]})
+    n = len(calls)
+    assert "skipped" in agent.run_step({"type": "apt_upgrade"}, undo=True) and len(calls) == n

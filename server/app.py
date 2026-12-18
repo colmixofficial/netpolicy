@@ -57,7 +57,11 @@ def _name(v):
     return v
 
 
-def validate_step(st):
+PKG_RE = re.compile(r"[a-z0-9][a-z0-9+.:-]{0,63}")
+PKG_STEPS = ("apt_update", "apt_upgrade", "pkg_install", "pkg_remove")   # root software changes: admin only
+
+
+def validate_step(st, admin=False):
     if not isinstance(st, dict):
         raise ValueError("step must be an object")
     t = st.get("type")
@@ -95,6 +99,16 @@ def validate_step(st):
     elif t == "user_del":
         out["name"] = _name(st.get("name"))
         out["remove_home"] = bool(st.get("remove_home", True))
+    elif t in PKG_STEPS:
+        if not admin:
+            raise ValueError("only the admin may change software")
+        if t in ("pkg_install", "pkg_remove"):
+            out["via"] = st.get("via") or "apt"
+            pk = st.get("pkgs")
+            if out["via"] not in ("apt", "snap") or not isinstance(pk, list) or not 1 <= len(pk) <= 20 \
+                    or not all(isinstance(x, str) and PKG_RE.fullmatch(x) for x in pk):
+                raise ValueError("via apt or snap, 1 to 20 package names (a-z 0-9 + . : -)")
+            out["pkgs"] = pk
     elif t in ("logout", "reboot", "update"):   # no fields: the agent runs them after all other steps
         pass
     else:
@@ -102,13 +116,13 @@ def validate_step(st):
     return out
 
 
-def validate_steps(steps):
+def validate_steps(steps, admin=False):
     if not isinstance(steps, list) or not steps or len(steps) > MAX_STEPS:
         bad(f"1 to {MAX_STEPS} steps required")
     out = []
     for i, st in enumerate(steps, 1):
         try:
-            out.append(validate_step(st))
+            out.append(validate_step(st, admin))
         except ValueError as e:
             bad(f"step {i}: {e}")
     if len(json.dumps(out)) > 512 * 1024:
@@ -785,7 +799,7 @@ class StepsIn(BaseModel):
 @app.post("/api/machines/{mid}/steps")
 def machine_steps(mid: int, body: StepsIn, uid: int = Depends(teacher)):
     """Run fixed steps (folder, user, group, delete ...) on this one machine."""
-    steps = validate_steps(body.steps)
+    steps = validate_steps(body.steps, uid == 0)
     with db() as c:
         m = _linux_machine(c, mid, uid)
         jid = c.execute("INSERT INTO jobs(setup_name, grp, mode, steps, created, owner) VALUES(?,?,?,?,?,?)",
@@ -852,7 +866,7 @@ def setup_save(body: SetupIn, id: Optional[int] = None, uid: int = Depends(teach
     name = body.name.strip()
     if not 1 <= len(name) <= 60:
         bad("name: 1 to 60 characters")
-    steps = json.dumps(validate_steps(body.steps))
+    steps = json.dumps(validate_steps(body.steps, uid == 0))
     with db() as c:
         try:
             if id:
@@ -865,8 +879,8 @@ def setup_save(body: SetupIn, id: Optional[int] = None, uid: int = Depends(teach
     return {"id": id}
 
 
-@app.post("/api/setups/validate", dependencies=[Depends(teacher)])
-def setup_validate(body: SetupIn):
+@app.post("/api/setups/validate")
+def setup_validate(body: SetupIn, uid: int = Depends(teacher)):
     """Import check: every step error at once ("step N: ..."), with the same rules as save. Saves nothing."""
     steps, errors = body.steps, []
     if not isinstance(steps, list) or not steps or len(steps) > MAX_STEPS:
@@ -874,12 +888,12 @@ def setup_validate(body: SetupIn):
     else:
         for i, st in enumerate(steps, 1):
             try:
-                validate_step(st)
+                validate_step(st, uid == 0)
             except ValueError as e:
                 errors.append(f"step {i}: {e}")
     if not errors:
         try:
-            validate_steps(steps)
+            validate_steps(steps, uid == 0)
         except HTTPException as e:
             errors.append(e.detail)
     return {"errors": errors}
