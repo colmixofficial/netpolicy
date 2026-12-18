@@ -170,6 +170,29 @@ function Update-AppLog {
     $script:Apps = $now
 }
 
+# Web log (group switch): domain names only (DNS cache), never pages or searches. Same fixed notice as on Linux (msg.exe: Pro/Education only).
+$WebLog = $false
+$WebOn = $false
+$WebSeen = @{}
+function Update-WebLog {
+    if (-not $WebLog) { $script:WebOn = $false; return }
+    $now = [DateTime]::UtcNow
+    if (-not $WebOn) {
+        $script:WebOn = $true
+        try { Start-Process -FilePath 'msg.exe' -ArgumentList @('*', '/TIME:20', 'Logging is on: this PC logs the web sites (domain names only) visited during exams. Entries are deleted after 14 days.') -WindowStyle Hidden -ErrorAction SilentlyContinue } catch { }
+    }
+    $panel = ([Uri]$Server).Host
+    $n = 0
+    foreach ($e in @(Get-DnsClientCache -ErrorAction SilentlyContinue)) {
+        $d = ([string]$e.Entry).TrimEnd('.').ToLower()
+        if ($d -notmatch '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}$' -or $d -eq $panel -or $d -match '\.(local|arpa|internal|lan)$') { continue }
+        if ($WebSeen.ContainsKey($d) -and ($now - $WebSeen[$d]).TotalSeconds -lt 600) { continue }
+        $WebSeen[$d] = $now
+        if ($n -lt 40) { Add-Event 'web' "visited $d"; $n++ }
+    }
+    foreach ($k in @($WebSeen.Keys)) { if (($now - $WebSeen[$k]).TotalSeconds -gt 3600) { $WebSeen.Remove($k) } }
+}
+
 # Ask the panel what to do. Panel unreachable: keep the current state (fail-safe).
 function Sync-Panel {
     if (-not $Token) { Connect-Panel }
@@ -178,7 +201,7 @@ function Sync-Panel {
     $sent = $batch.Count
     try {
         $state = 'off'; if ($LockOn) { $state = 'on' }
-        $r = Send-Panel '/api/agent/poll' @{ state = $state; users = $env:USERNAME; version = 'win-2.1'; events = $batch; boot = $Boot } $Token
+        $r = Send-Panel '/api/agent/poll' @{ state = $state; users = $env:USERNAME; version = 'win-2.2'; events = $batch; boot = $Boot } $Token
         $script:Pending = @($Pending | Select-Object -Skip $sent)
         $was = $LockOn
         $script:LockOn = [bool]$r.lock
@@ -189,6 +212,8 @@ function Sync-Panel {
         }
         $script:AppLog = [bool]$r.applog
         Update-AppLog
+        $script:WebLog = [bool]$r.weblog
+        Update-WebLog
         if ($r.notify -and $was -ne $LockOn) {   # fixed text; msg.exe exists on Pro/Education, on Home nothing is shown
             $note = 'Exam mode is OFF: internet is open again.'; if ($LockOn) { $note = 'Exam mode is ON: browsers are closed.' }
             try { Start-Process -FilePath 'msg.exe' -ArgumentList @('*', '/TIME:15', $note) -WindowStyle Hidden -ErrorAction SilentlyContinue } catch { }
