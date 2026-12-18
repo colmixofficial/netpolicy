@@ -102,3 +102,12 @@ def test_tab_dot_summary_names(tmp_path):
     assert got[5] == {"offline": 1, "tamper": 1, "attempts": 2}
     assert got[6] == ["PC 01", "host-2", "host-3", "host-4", "vboxuser-VirtualBox-long"]
     assert got[7] == ["now", "never", "<1 min ago", "10 min ago", "2 h ago", "3 d ago"]
+
+
+def test_web_log_mirrors_app_log():
+    # web events: own tag, legend entry, feed switch (off by default) and group toggle posting "weblog"
+    assert 'app: "APP", web: "WEB" }' in HTML
+    assert '<span class="k-web">web</span>' in HTML and 'id="feedWeb"' in HTML
+    assert "let feedWeb = false;" in HTML and '(feedWeb || !li.classList.contains("k-web"))' in HTML
+    assert "{ weblog: wlb.checked }" in HTML and "c.wlb.checked = !!g.weblog;" in HTML
+    assert "innerHTML" not in HTML
