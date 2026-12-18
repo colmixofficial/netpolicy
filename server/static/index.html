@@ -966,6 +966,8 @@
           <p class="cg-err" id="cGroupErr" role="alert"></p>
           <h3>Linux (as admin)</h3>
           <div class="cmd"><pre><code id="cmdLinux"></code></pre><button class="btn small" type="button" data-copy="linux">Copy</button></div>
+          <div class="cmd"><pre><code id="cmdTpl"></code></pre><button class="btn small" type="button" data-copy="template" aria-describedby="tplHelp">Copy template command</button></div>
+          <p class="dl-note" id="tplHelp">Run this on the VM you are going to export, instead of the normal command. That VM does not connect now. Every copy enrols itself on first boot with its own name, so clones never share an identity. The enroll key stays on the template until the copy has connected.</p>
           <h3>Windows</h3>
           <div class="dl">
             <a class="btn small yellow" id="dlZip" download="ExamLock.zip">Download ExamLock.zip</a>
@@ -1265,8 +1267,10 @@ function groupOk(n) { return /^[A-Za-z0-9 _.-]{1,40}$/.test(n) && n.toLowerCase(
 function connectCmds(origin, key, group) {
   const install = "https://raw.githubusercontent.com/colmixofficial/netpolicy/main/install.sh";
   const g = / /.test(group) ? "'" + group + "'" : group;   // the allowed set has no quote, so single quotes are safe
+  const pre = "sudo SERVER=" + origin + " KEY=" + key + " GROUP=" + g, run = " bash -c \"$(wget -qO- " + install + ")\"";
   return {
-    linux: "sudo SERVER=" + origin + " KEY=" + key + " GROUP=" + g + " bash -c \"$(wget -qO- " + install + ")\"",
+    linux: pre + run,
+    template: pre + " TEMPLATE=1" + run,   // for a VM that gets cloned: each copy enrols on first boot
     win: "set SERVER=" + origin + "\nset KEY=" + key + "\nset GROUP=" + group,
   };
 }
@@ -1857,7 +1861,7 @@ $("#cGroupNew").addEventListener("input", () => renderCmds());
 function renderCmds() {
   syncConnect();
   const c = cmds(shown ? keyCache : null);
-  $("#cmdLinux").textContent = c.linux; $("#cmdWin").textContent = c.win;
+  $("#cmdLinux").textContent = c.linux; $("#cmdTpl").textContent = c.template; $("#cmdWin").textContent = c.win;
   const off = $("#cGroupNew").getAttribute("aria-invalid") === "true", d = winDownloads(cgLast);   // set by connGroup() above
   for (const [id, href] of [["#dlZip", d.zip], ["#dlCmd", d.cmd]]) {
     const a = $(id);                    // an anchor without href is inert and leaves the tab order
@@ -1877,10 +1881,11 @@ $("#showKey").addEventListener("click", async e => {
   renderCmds();
 });
 document.querySelectorAll("[data-copy]").forEach(b => b.addEventListener("click", async () => {
+  const label = b.dataset.label ||= b.textContent;   // a second click while "Copied" shows keeps the real label
   try {
     const text = cmds(await getKey())[b.dataset.copy];
     await navigator.clipboard.writeText(text);
-    b.textContent = "Copied"; setTimeout(() => { b.textContent = "Copy"; }, 1500);
+    b.textContent = "Copied"; setTimeout(() => { b.textContent = label; }, 1500);
   } catch (x) { if (!(x instanceof Unauth)) toast("Copy failed: select the text and copy it by hand."); }
 }));
 

@@ -76,6 +76,7 @@ def test_group_names_and_connect_commands(tmp_path):
     ]) + "]", tmp_path)
     assert got[0] == [True] * 4 and got[1] == [False] * 9
     assert got[2] == {"linux": "sudo SERVER=https://h KEY=K GROUP='Saal 1' bash -c \"$(wget -qO- https://raw.githubusercontent.com/colmixofficial/netpolicy/main/install.sh)\"",
+                      "template": "sudo SERVER=https://h KEY=K GROUP='Saal 1' TEMPLATE=1 bash -c \"$(wget -qO- https://raw.githubusercontent.com/colmixofficial/netpolicy/main/install.sh)\"",
                       "win": "set SERVER=https://h\nset KEY=K\nset GROUP=Saal 1"}
     assert " GROUP=313 bash" in got[3]
 
