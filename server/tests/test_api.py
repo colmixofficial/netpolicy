@@ -332,3 +332,22 @@ def test_windows_download_has_server_key_group_and_all_files(c, monkeypatch):
     assert sorted(z.namelist()) == ["ExamLock/ExamLock.ps1", "ExamLock/Start-ExamLock.cmd", "ExamLock/Stop-ExamLock.cmd", "ExamLock/page/index.html"]
     assert b"set GROUP=313\r\n" in z.read("ExamLock/Start-ExamLock.cmd")
     assert c.get("/api/Start-ExamLock.cmd?group=a;b").status_code == 400
+
+
+def test_software_steps_admin_only_and_checked(c):
+    from app import validate_steps
+    good = [{"type": "apt_update"}, {"type": "apt_upgrade"}, {"type": "pkg_install", "pkgs": ["vlc", "libc++1"]},
+            {"type": "pkg_remove", "via": "snap", "pkgs": ["chromium"]}]
+    assert [s["type"] for s in validate_steps(good, True)] == [s["type"] for s in good]
+    for bad_step in ({"type": "pkg_install", "pkgs": ["vlc; rm -rf /"]}, {"type": "pkg_install", "pkgs": []},
+                     {"type": "pkg_install", "pkgs": ["-oAPT::x=1"]}, {"type": "pkg_install", "via": "pip", "pkgs": ["a"]}):
+        with pytest.raises(Exception):
+            validate_steps([bad_step], True)
+    login(c)   # admin
+    assert c.post("/api/setups", json={"name": "sw", "steps": good}, headers=J).status_code == 200
+    assert c.post("/api/setups/validate", json={"name": "x", "steps": [{"type": "apt_upgrade"}]}, headers=J).json()["errors"] == []
+    c.post("/api/teachers", json={"name": "t1", "password": "tt1-password"}, headers=J)
+    c.cookies.clear()
+    assert c.post("/api/login", json={"user": "t1", "password": "tt1-password"}).status_code == 200
+    assert c.post("/api/setups", json={"name": "sw", "steps": good}, headers=J).status_code == 400
+    assert c.post("/api/setups/validate", json={"name": "x", "steps": [{"type": "apt_upgrade"}]}, headers=J).json()["errors"]

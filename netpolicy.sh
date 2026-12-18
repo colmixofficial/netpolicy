@@ -74,7 +74,7 @@ AGENT_JSON=$HIDDEN/agent.json
 NAME_FILE=$HIDDEN/pcname                  # PC name shown in the panel, set with: sudo netpolicy name
 AGENT_OFFSETS=$HIDDEN/agent-offsets.json
 EVENTS=$HIDDEN/events.tsv                 # events of this script (epoch<TAB>kind<TAB>text)
-VERSION=2.6
+VERSION=2.7
 CHROME_DIRS="/etc/opt/chrome/policies/managed /etc/chromium/policies/managed /etc/chromium-browser/policies/managed"
 
 # Settings saved by "on", read again when the lock restarts (for example after a reboot)
@@ -1354,6 +1354,53 @@ def sh(*cmd, stdin=None):
         raise StepError("%s failed: %s" % (cmd[0], (r.stderr or r.stdout).strip()[:200]))
 
 
+APT_ENV = dict(CMD_ENV, DEBIAN_FRONTEND="noninteractive")
+APT = ("apt-get", "-y", "-q", "-o", "DPkg::Lock::Timeout=300", "-o", "Dpkg::Options::=--force-confold")
+PKG_KEEP = {"sudo", "systemd", "apt", "dpkg", "bash", "coreutils", "python3", "openssh-server", "network-manager", "netplan.io",
+            "nftables", "iptables", "ubuntu-desktop", "ubuntu-minimal", "ubuntu-standard", "gdm3", "snapd", "libc6", "grub-pc", "grub-efi-amd64"}
+SNAP_KEEP = {"snapd", "core", "bare"}
+
+
+def run_apt(*args, timeout=1800):
+    r = subprocess.run(APT + args, env=APT_ENV, capture_output=True, text=True, timeout=timeout)
+    if r.returncode:
+        raise StepError("apt-get %s failed: %s" % (args[0], (r.stderr or r.stdout).strip()[-200:]))
+    return r.stdout
+
+
+def pkg_step(st, undo):
+    t, via, pkgs = st["type"], st.get("via") or "apt", st.get("pkgs")
+    if not isinstance(pkgs, list) or not 1 <= len(pkgs) <= 20 or not all(isinstance(x, str) and re.fullmatch(r"[a-z0-9][a-z0-9+.:-]{0,63}", x) for x in pkgs) \
+            or via not in ("apt", "snap"):
+        raise StepError("invalid package list")
+    if (t == "pkg_remove") != undo:   # remove (or undo of install)
+        if via == "snap":
+            if SNAP_KEEP & set(pkgs) or any(p.startswith(("gnome-", "gtk-", "mesa-")) for p in pkgs):
+                raise StepError("protected snap")
+            have = set(subprocess.run(["snap", "list"], env=CMD_ENV, capture_output=True, text=True, timeout=60).stdout.split())
+            for p in [p for p in pkgs if p in have]:
+                r = subprocess.run(["snap", "remove", p], env=CMD_ENV, capture_output=True, text=True, timeout=600)
+                if r.returncode:
+                    raise StepError("snap remove %s failed: %s" % (p, r.stderr.strip()[-200:]))
+            return "snap removed " + " ".join(pkgs)
+        if PKG_KEEP & set(pkgs):
+            raise StepError("protected package")
+        sim = run_apt("-s", "remove", *pkgs)   # refuse if the dependency chain would remove something vital
+        hit = PKG_KEEP & {l.split()[1].split(":")[0] for l in sim.splitlines() if l.startswith("Remv ")}
+        if hit:
+            raise StepError("would also remove " + ", ".join(sorted(hit)))
+        run_apt("remove", *pkgs)
+        return "removed " + " ".join(pkgs)
+    if via == "snap":
+        for p in pkgs:
+            r = subprocess.run(["snap", "install", p], env=CMD_ENV, capture_output=True, text=True, timeout=1800)
+            if r.returncode:
+                raise StepError("snap install %s failed: %s" % (p, r.stderr.strip()[-200:]))
+        return "snap installed " + " ".join(pkgs)
+    run_apt("install", *pkgs)
+    return "installed " + " ".join(pkgs)
+
+
 def user_info(name):
     try:
         return pwd.getpwnam(name)
@@ -1448,6 +1495,16 @@ def run_step(st, undo=False):
         return "skipped (delete steps are not undone)"
     if t == "update":
         return "skipped (nothing to undo)" if undo else self_update()
+    if t in ("apt_update", "apt_upgrade"):
+        if undo:
+            return "skipped (nothing to undo)"
+        run_apt("update")
+        if t == "apt_update":
+            return "package lists updated"
+        run_apt("upgrade")
+        return "upgraded"
+    if t in ("pkg_install", "pkg_remove"):
+        return pkg_step(st, undo)
     if t in ("logout", "reboot"):
         if undo:
             return "skipped (nothing to undo)"
