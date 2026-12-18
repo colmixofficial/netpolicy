@@ -343,3 +343,38 @@ def test_web_log_domains_only(agent, monkeypatch):
     assert [e["text"] for e in ev] == ["visited www.example.com", "visited example.com"]
     assert agent.web_events(True) == []                               # same domains are not repeated
     assert agent.web_events(False) == [] and agent.WEB_ON is False
+
+
+def test_template_copies_enrol_themselves_with_own_rows(agent, teacher, monkeypatch):
+    os.environ["NETPOLICY_TEMPLATE"] = "1"
+    try:
+        sys.argv = ["agent.py", "enroll", agent.cfg["url"], "313"]
+        agent.enroll()
+    finally:
+        del os.environ["NETPOLICY_TEMPLATE"]
+    tpl = json.loads(agent.CFG.read_text())
+    assert tpl["token"] == "" and tpl["join"] == "enroll-key-123456"        # no identity yet, key only to enrol
+    names = []
+    for _ in range(3):                                                       # three copies of the same image, started at any time
+        agent.CFG.write_text(json.dumps(tpl))
+        cfg = agent.join_panel(json.loads(agent.CFG.read_text()), tries=1)
+        assert cfg["token"] and "join" not in json.loads(agent.CFG.read_text())   # key is gone from the copy
+        names.append(cfg["token"])
+    assert len(set(names)) == 3
+    with panel.db() as d:
+        hosts = sorted(r["hostname"] for r in d.execute("SELECT hostname FROM machines"))
+    assert len(hosts) == 4 and len(set(hosts)) == 4 and hosts[3].endswith("-4")   # the fixture machine plus three copies
+
+
+def test_save_cfg_lifts_write_protection(agent, monkeypatch):
+    calls, writes = [], []
+    class Cfg:
+        def write_text(self, d):
+            writes.append(d)
+            if len(writes) == 1:
+                raise PermissionError("immutable")
+        def __str__(self): return "/x/agent.json"
+    monkeypatch.setattr(agent, "CFG", Cfg())
+    monkeypatch.setattr(agent.subprocess, "run", lambda c, **k: calls.append(c))
+    agent.save_cfg("http://x", "tok", "g")
+    assert [c[:2] for c in calls] == [["chattr", "-i"], ["chattr", "+i"]] and len(writes) == 2

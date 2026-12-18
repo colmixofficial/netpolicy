@@ -369,3 +369,14 @@ def test_web_log_switch_and_purge(c):
     with A.db() as d:
         kinds = [(r["kind"], r["text"]) for r in d.execute("SELECT kind, text FROM events ORDER BY id")]
     assert ("web", "visited old.example") not in kinds and ("attempt", "keep") in kinds and ("web", "visited a.example") in kinds
+
+
+def test_fresh_enroll_never_takes_over_a_name(c):
+    t0 = enroll(c, host="img")["token"]
+    with panel.db() as d:
+        d.execute("UPDATE machines SET last_seen=?, created=?", (time.time() - 3600, time.time() - 3600))   # long offline
+    a, b = enroll(c, host="img", fresh=True), enroll(c, host="img", fresh=True)
+    assert a["id"] != b["id"]
+    assert poll(c, t0).status_code == 200            # the first machine still has its row
+    with panel.db() as d:
+        assert sorted(r["hostname"] for r in d.execute("SELECT hostname FROM machines")) == ["img", "img-2", "img-3"]

@@ -23,6 +23,7 @@
 #           sudo ./netpolicy.sh disconnect                 go back to local mode (asks for the password)
 #           sudo ./netpolicy.sh menu     small menu: status, PC name shown in the panel
 #           sudo ./netpolicy.sh name [TEXT | --clear]      show or set the PC name shown in the panel
+#           TEMPLATE=1 with connect: prepare a VM for cloning, each copy enrols itself on first boot
 #           (connect asks for the PC name; PCNAME="Saal PC 1" answers it in advance)
 #
 #  After the first "on" the command is installed as:  sudo netpolicy on|off|status|passwd
@@ -74,7 +75,7 @@ AGENT_JSON=$HIDDEN/agent.json
 NAME_FILE=$HIDDEN/pcname                  # PC name shown in the panel, set with: sudo netpolicy name
 AGENT_OFFSETS=$HIDDEN/agent-offsets.json
 EVENTS=$HIDDEN/events.tsv                 # events of this script (epoch<TAB>kind<TAB>text)
-VERSION=2.8
+VERSION=2.9
 CHROME_DIRS="/etc/opt/chrome/policies/managed /etc/chromium/policies/managed /etc/chromium-browser/policies/managed"
 
 # Settings saved by "on", read again when the lock restarts (for example after a reboot)
@@ -1055,9 +1056,17 @@ def call(cfg, path, payload, timeout=15):
         return json.load(r)
 
 
-def save_cfg(url, token, group):
+def save_cfg(url, token, group, join=""):
     old = os.umask(0o077)
-    CFG.write_text(json.dumps({"url": url, "token": token, "group": group}))
+    data = json.dumps(dict({"url": url, "token": token, "group": group}, **({"join": join} if join else {})))
+    try:
+        CFG.write_text(data)
+    except PermissionError:   # on a connected machine agent.json is write-protected (chattr +i): lift it for this one write
+        subprocess.run(["chattr", "-i", str(CFG)], env=CMD_ENV, capture_output=True, timeout=20)
+        try:
+            CFG.write_text(data)
+        finally:
+            subprocess.run(["chattr", "+i", str(CFG)], env=CMD_ENV, capture_output=True, timeout=20)
     os.umask(old)
 
 
@@ -1071,6 +1080,9 @@ def register(url, key, group, **extra):
 
 def enroll():
     url, group = sys.argv[2], sys.argv[3]
+    if os.environ.get("NETPOLICY_TEMPLATE"):   # template for cloning: no identity, each copy enrols itself on first boot
+        save_cfg(url, "", group, join=os.environ["NETPOLICY_ENROLL_KEY"])
+        return
     try:
         prev = json.loads(CFG.read_text()).get("token", "")   # running connect again on the same machine keeps its row
     except (OSError, ValueError):
@@ -1718,8 +1730,23 @@ def step(cfg):
         return 10
 
 
+def join_panel(cfg, tries=0):
+    """A copy of a template has no token: ask the panel for an identity of its own (retries until the panel answers)."""
+    while not cfg.get("token") and cfg.get("join"):
+        try:
+            register(cfg["url"], cfg["join"], cfg["group"], fresh=True)   # saves the token and drops the key from this machine
+            cfg = json.loads(CFG.read_text())
+            print("enrolled as a new machine", flush=True)
+        except Exception as e:
+            print("enrol failed: %s" % e, flush=True)
+            if tries and not (tries := tries - 1):
+                break
+            time.sleep(10 if not tries else 0)
+    return cfg
+
+
 def main():
-    cfg = json.loads(CFG.read_text())
+    cfg = join_panel(json.loads(CFG.read_text()))
     print("agent %s for %s" % (VERSION, cfg["url"]), flush=True)
     while True:
         time.sleep(step(cfg))
@@ -1810,11 +1837,11 @@ cmd_connect() {
     [[ -f $AGENT_UNIT ]] && allow_stop
     unprotect_all
     make_hidden
-    ask_pc_name
+    if [[ -n ${TEMPLATE:-} ]]; then rm -f "$NAME_FILE"; else ask_pc_name; fi   # a template's PC name would be copied to every clone
     local self; self=$(readlink -f "${BASH_SOURCE[0]}")
     [[ $self == "$BIN" ]] || install -m 700 "$self" "$BIN"
     write_agent
-    if ! NETPOLICY_ENROLL_KEY=$key python3 "$AGENT_PY" enroll "$url" "$group"; then
+    if ! NETPOLICY_TEMPLATE=${TEMPLATE:-} NETPOLICY_ENROLL_KEY=$key python3 "$AGENT_PY" enroll "$url" "$group"; then
         rm -f "$AGENT_PY" "$AGENT_UNIT" "$AGENT_JSON"
         protect_all; forbid_stop
         die "could not connect to the panel"
@@ -1824,8 +1851,18 @@ cmd_connect() {
     protect_all
     allow_stop                                  # the unit refuses restarts until this drop-in exists
     systemctl enable "$NAME-agent" >/dev/null 2>&1
-    systemctl restart "$NAME-agent"
+    if [[ -n ${TEMPLATE:-} ]]; then
+        systemctl stop "$NAME-agent" >/dev/null 2>&1 || true   # the template must not enrol itself before it is exported
+    else
+        systemctl restart "$NAME-agent"
+    fi
     forbid_stop
+    if [[ -n ${TEMPLATE:-} ]]; then
+        log info "template for $url, group $group: every copy enrols itself on first boot"
+        echo "Template ready. Shut this VM down and export it now: each copy connects to \"$group\" with an identity of its own on first boot."
+        echo "If this VM was connected before, delete its old row in the panel."
+        return 0
+    fi
     log info "connected to panel $url, group $group (user: ${SUDO_USER:-root})"
     echo "Connected to $url as group \"$group\"."
     echo "The panel switches the lock on and off from now on. Check with: sudo $NAME status"

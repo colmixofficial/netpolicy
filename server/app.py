@@ -331,6 +331,7 @@ class Enroll(BaseModel):
     os: str
     group: str = "Default"
     prev: str = ""      # the token this machine used before: tells a reconnect from a clone
+    fresh: bool = False  # a template copy enrolling itself: always a new row, never takes over a name
 
 
 LIVE_SECS = 30    # a machine name seen this recently belongs to a running machine
@@ -364,7 +365,7 @@ def enroll(body: Enroll):
             if row["owner"] != owner:   # a machine name belongs to one teacher: no taking over another's machine
                 bad("this machine name is already used by another account", 409)
             same = bool(body.prev) and hmac.compare_digest(sha(body.prev), row["token_hash"])
-            if same or now - max(row["last_seen"] or 0, row["created"] or 0) > LIVE_SECS:
+            if not body.fresh and (same or now - max(row["last_seen"] or 0, row["created"] or 0) > LIVE_SECS):
                 break   # the same machine again, or a name nobody uses any more
         else:
             bad("too many machines with this name", 409)
